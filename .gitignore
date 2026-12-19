@@ -1,0 +1,22 @@
+# Dependencies and builds
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Speech models and test audio stay out of git
+*.bin
+*.gguf
+models/
+bench/audio/
+
+# Local settings, logs, secrets
+.env
+.env.*
+*.log
+.claude/settings.local.json
+
+# OS and editors
+Thumbs.db
+.DS_Store
+.vscode/
