@@ -72,9 +72,9 @@ foreach ($word in 'Send', 'Delete', 'Submit', 'Envoyer', 'Löschen', 'Senden') {
   $b.Add_Click({ $status.Text = "Pressed $($this.Text)" }); $x += 80
 }
 
-# Hard cases: a hung window, and controls that are replaced under the test's feet.
+# Hard cases: a hung window (Thread.Sleep blocks the window thread; Start-Sleep would keep pumping messages), and controls that are replaced under the test's feet.
 $hang = Put (New-Object System.Windows.Forms.Button) 'hang' 400 260 150 30; $hang.Text = 'Hang for 30 s'
-$hang.Add_Click({ Start-Sleep -Seconds 30; $status.Text = 'Awake' })
+$hang.Add_Click({ [System.Threading.Thread]::Sleep(30000); $status.Text = 'Awake' })
 $box = Put (New-Object System.Windows.Forms.Panel) 'rebuilt' 400 300 300 60
 $generation = 0
 function Rebuild {
@@ -90,7 +90,7 @@ $poll = New-Object System.Windows.Forms.Timer; $poll.Interval = 100
 $poll.Add_Tick({
   if (-not (Test-Path $Command)) { return }
   $what = (Get-Content -Raw $Command).Trim(); Remove-Item $Command -ErrorAction SilentlyContinue
-  if ($what -eq 'hang') { Start-Sleep -Seconds 30; $status.Text = 'Awake' }
+  if ($what -eq 'hang') { [System.Threading.Thread]::Sleep(30000); $status.Text = 'Awake' }
   elseif ($what -eq 'remove') { $box.Controls.Clear(); $status.Text = 'Removed' }
   elseif ($what -eq 'rebuild') { Rebuild; $status.Text = "Rebuilt $script:generation" }
 })

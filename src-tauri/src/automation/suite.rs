@@ -2,7 +2,10 @@
 //! running app so EsyPilot's own windows can be watched while other apps are driven. Writes results and quits.
 //! Each Milestone 2 step adds its checks here.
 use super::fixture::Fixture;
-use super::{apps, windows};
+use super::{apps, uia, windows};
+use super::error::ToolError;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::os::windows::process::CommandExt;
 use tauri::Manager;
 use crate::selftest::{finish, Check};
@@ -10,7 +13,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 use tauri::AppHandle;
 use ::windows::Win32::Foundation::{LPARAM, WPARAM};
-use ::windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW, ShowWindow, SW_HIDE, SW_SHOW, WM_CLOSE};
+use ::windows::Win32::UI::Accessibility::TreeScope_Descendants;
+use ::windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW, IsHungAppWindow, SendMessageTimeoutW, ShowWindow, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, WM_CLOSE, WM_NULL};
 
 pub fn run(app: AppHandle, out: PathBuf) {
     std::thread::spawn(move || {
@@ -118,6 +122,70 @@ pub fn run(app: AppHandle, out: PathBuf) {
                 b.close();
             }
             (a, b) => add!("apps_focus_window", Some(false), format!("{:?} {:?}", a.err(), b.err())),
+        }
+
+        // Step 4: a hung app gives AppNotResponding in time, EsyPilot's own window keeps answering, a fresh worker
+        // takes over.
+        let main = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
+        match (Fixture::start(&scratch), Fixture::start(&scratch), main) {
+            (Ok(hung), Ok(well), Some(main)) => {
+                let beating = Arc::new(AtomicBool::new(true));
+                let b = beating.clone();
+                let heart = std::thread::spawn(move || {
+                    let (mut worst, mut missed, mut beats) = (0u128, 0, 0);
+                    while b.load(Ordering::SeqCst) {
+                        let t = Instant::now();
+                        let mut r = 0usize;
+                        let ok = unsafe { SendMessageTimeoutW(windows::hwnd(main), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, Some(&mut r)) }.0 != 0;
+                        worst = worst.max(t.elapsed().as_millis());
+                        beats += 1;
+                        if !ok { missed += 1; }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    (worst, missed, beats)
+                });
+                // Automation ids come from the app itself (a window title would be answered by Windows).
+                let name_of = |h: isize, ms: u64| uia::call(std::time::Duration::from_millis(ms), move |u| unsafe {
+                    let all = u.ElementFromHandle(windows::hwnd(h))?.FindAll(TreeScope_Descendants, &u.CreateTrueCondition()?)?;
+                    let mut ids = 0;
+                    for i in 0..all.Length()? {
+                        if !all.GetElement(i)?.CurrentAutomationId()?.is_empty() { ids += 1; }
+                    }
+                    Ok(format!("esypilot-fixture: {ids} automation ids"))
+                });
+                let (h1, h2) = (hung.hwnd.0 as isize, well.hwnd.0 as isize);
+                let t = Instant::now();
+                let warm = name_of(h1, 3000);
+                add!("uia_reads_a_window", Some(warm.as_ref().is_ok_and(|n| n.starts_with("esypilot-fixture:"))), format!("{warm:?} in {} ms", t.elapsed().as_millis()));
+                hung.command("hang");
+                let until = Instant::now() + std::time::Duration::from_secs(8);
+                while Instant::now() < until && !unsafe { IsHungAppWindow(hung.hwnd) }.as_bool() {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                add!("fixture_hangs_on_request", Some(unsafe { IsHungAppWindow(hung.hwnd) }.as_bool()), "Windows reports the fixture's window as not responding".into());
+                let (replaced_before, _) = uia::stats();
+                let t = Instant::now();
+                let r = name_of(h1, 1000);
+                let ms1 = t.elapsed().as_millis();
+                let (replaced_after, lost) = uia::stats();
+                add!("uia_hung_app_times_out", Some(matches!(r, Err(ToolError::AppNotResponding(_))) && ms1 <= 1600),
+                    format!("{r:?} after {ms1} ms (deadline 1000 + 500 ms); workers replaced {}, lost still running {lost}", replaced_after - replaced_before));
+                let t = Instant::now();
+                let r2 = name_of(h2, 3000);
+                add!("uia_fresh_worker_serves_next_call", Some(r2.as_ref().is_ok_and(|n| n.starts_with("esypilot-fixture:"))), format!("{r2:?} in {} ms", t.elapsed().as_millis()));
+                let t = Instant::now();
+                let r3 = name_of(h1, 4000);
+                add!("uia_own_timeout_on_hung_app", Some(matches!(r3, Err(ToolError::AppNotResponding(_)))),
+                    format!("{r3:?} after {} ms with a 4000 ms deadline (UI Automation's connection timeout is {} ms)", t.elapsed().as_millis(), uia::CONNECTION_TIMEOUT_MS));
+                beating.store(false, Ordering::SeqCst);
+                let (worst, missed, beats) = heart.join().unwrap_or((u128::MAX, -1, 0));
+                add!("uia_esypilot_keeps_answering", Some(missed == 0 && worst < 250), format!("main window answered {beats} pings, missed {missed}, slowest {worst} ms"));
+                std::thread::sleep(std::time::Duration::from_millis(2500));
+                add!("uia_lost_workers_finish", Some(uia::stats().1 == 0), format!("lost workers still running after 2.5 s: {}", uia::stats().1));
+                well.close();
+                drop(hung); // still hung for about 25 s: the test stops the process it started
+            }
+            (a, b, m) => add!("uia_reads_a_window", Some(false), format!("{:?} {:?} main window {:?}", a.err(), b.err(), m)),
         }
 
         finish(&app, &out, checks, Vec::new());
