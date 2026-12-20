@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Milestone 2: Windows automation foundation (in progress)
+
+- Plan approved with D-030 to D-032 ([m2-plan.md](docs/milestones/m2-plan.md)).
+- Step 1: the Windows features for UI Automation, Shell and OCR; the fixture window the automation tests drive (`scripts/fixture/fixture.ps1`); `esypilot.exe --automation-test <out.json>`, also run by `scripts/measure.ps1 -Mode automation-test`.
+
 ### Milestone 1: desktop foundation (20 December 2026)
 
 - The Tauri app with three windows: `main` (Home, Tasks, Insights, Dodo, Settings, Help), `dodo` (Dodo, the capsule and the panel) and the native `cursor` window for the agent cursor. Tray, single instance, start minimised.

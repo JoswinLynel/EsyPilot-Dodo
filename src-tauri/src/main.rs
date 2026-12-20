@@ -3,6 +3,7 @@
 
 #[macro_use]
 mod logs;
+mod automation;
 mod keyhook;
 mod overlay;
 mod selftest;
@@ -400,13 +401,14 @@ fn main() {
         warn!("settings reset to defaults: {}", reset.join(", "));
     }
     let self_test = args.iter().position(|a| a == "--self-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let automation_test = args.iter().position(|a| a == "--automation-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
     let shortcut = valid_shortcut(&settings.shortcut).expect("checked above");
     let cursor = overlay::Cursor::start();
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
-    if self_test.is_some() {
+    if self_test.is_some() || automation_test.is_some() {
         context.config_mut().identifier.push_str(".selftest"); // never hands off to a running EsyPilot
     }
     let app = tauri::Builder::default()
@@ -442,6 +444,8 @@ fn main() {
             }
             if let Some(out) = self_test.clone() {
                 selftest::run(h, out);
+            } else if let Some(out) = automation_test.clone() {
+                automation::suite::run(h, out);
             }
             info!("ready");
             Ok(())

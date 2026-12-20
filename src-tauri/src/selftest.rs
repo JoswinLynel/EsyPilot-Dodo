@@ -15,15 +15,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Serialize)]
-struct Check {
-    name: &'static str,
+pub(crate) struct Check {
+    pub name: &'static str,
     /// None: skipped, with the reason in `detail`.
-    pass: Option<bool>,
-    detail: String,
+    pub pass: Option<bool>,
+    pub detail: String,
 }
 
 #[derive(Serialize)]
-struct Phase {
+pub(crate) struct Phase {
     name: &'static str,
     start_ms: u128,
     end_ms: u128,
@@ -598,7 +598,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
     });
 }
 
-fn finish(app: &AppHandle, out: &PathBuf, checks: Vec<Check>, phases: Vec<Phase>) {
+pub(crate) fn finish(app: &AppHandle, out: &PathBuf, checks: Vec<Check>, phases: Vec<Phase>) {
     let failed = checks.iter().filter(|c| c.pass == Some(false)).count();
     let json = serde_json::json!({ "checks": checks, "phases": phases, "failed": failed });
     let _ = std::fs::write(out, serde_json::to_string_pretty(&json).unwrap());
