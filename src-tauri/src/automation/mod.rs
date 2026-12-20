@@ -1,6 +1,7 @@
 //! Milestone 2's Windows automation engine: find, launch, read and operate apps, verifying every action.
 //! Reachable only from `--automation-test` and, later, `--inspect` (D-030); no page or model drives it.
 pub mod fixture;
+pub mod input;
 pub mod suite;
 pub mod snapshot;
 pub mod tools;

@@ -2,7 +2,7 @@
 //! running app so EsyPilot's own windows can be watched while other apps are driven. Writes results and quits.
 //! Each Milestone 2 step adds its checks here.
 use super::fixture::Fixture;
-use super::{apps, permits, snapshot, tools, uia, windows};
+use super::{apps, input, permits, snapshot, tools, uia, windows};
 use super::error::ToolError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -315,6 +315,70 @@ pub fn run(app: AppHandle, out: PathBuf) {
             }
             Err(e) => add!("tool_set_text_reads_back", Some(false), e),
         }
+
+        // Step 7: keyboard and mouse fallbacks with the foreground guard.
+        let person_before = crate::keyhook::PERSON.load(Ordering::Relaxed);
+        match (Fixture::start(&scratch), Fixture::start(&scratch)) {
+            (Ok(a), Ok(b)) => {
+                let take = |h: isize| uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h));
+                match (take(a.hwnd.0 as isize), take(b.hwnd.0 as isize)) {
+                    (Ok(sa), Ok(sb)) => {
+                        let sel = |s: &snapshot::Snapshot, aid: &str| s.by_automation_id(aid).map(|(_, x)| x.clone()).unwrap();
+                        let text = "Hello, Zoë – 東京 🙂";
+                        let t1 = input::type_text(&permits, &sel(&sa, "name"), text);
+                        add!("keys_type_unicode_reads_back", Some(t1.as_ref().is_ok_and(|d| d.verified && d.observed == text)), format!("{t1:?}"));
+                        let k = input::press_keys(&permits, &sel(&sa, "name"), "Shift+Home");
+                        let t2 = input::type_text(&permits, &sel(&sa, "name"), "X");
+                        add!("keys_chord_then_type", Some(k.is_ok() && t2.as_ref().is_ok_and(|d| d.observed == "X")), format!("Shift+Home: {k:?}; then typing X: {t2:?}"));
+                        let multi = "line one\nline two";
+                        let t3 = input::type_text(&permits, &sel(&sa, "notes"), multi);
+                        add!("keys_type_line_breaks", Some(t3.as_ref().is_ok_and(|d| d.verified)), format!("{t3:?}"));
+                        let pw = input::type_text(&permits, &sel(&sa, "secret"), "x");
+                        let enter = input::press_keys(&permits, &sel(&sa, "risk_send"), "Enter");
+                        add!("keys_refuse_password_and_enter_on_send", Some(matches!(pw, Err(ToolError::PasswordField(_))) && matches!(enter, Err(ToolError::Denied(_)))), format!("password: {pw:?}; Enter on Send: {enter:?}"));
+                        // The guard: while typing into the first fixture, the test brings the second one forward.
+                        let long: String = "abcdefghij".repeat(200);
+                        let bh = b.hwnd.0 as isize;
+                        let notes_a = sel(&sa, "notes");
+                        let switcher = std::thread::spawn(move || {
+                            // Switch only once typing has really begun, so the guard is tested mid-text.
+                            let until = Instant::now() + std::time::Duration::from_secs(8);
+                            while Instant::now() < until {
+                                let n = notes_a.clone();
+                                let typed = uia::call(std::time::Duration::from_secs(2), move |u| unsafe { snapshot::find_again(u, &n).map(|(e, _)| tools::text_of(&e)) }).unwrap_or_default();
+                                if typed.contains("abcdefghij") {
+                                    return apps::focus_window(windows::hwnd(bh));
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(10));
+                            }
+                            false
+                        });
+                        let t5 = input::type_text(&permits, &sel(&sa, "notes"), &long);
+                        let switched = switcher.join().unwrap_or(false);
+                        let in_b: Vec<String> = ["name", "notes"].iter().map(|aid| tools::act(&permits, &sel(&sb, aid), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default()).collect();
+                        if switched {
+                            add!("keys_stop_when_window_changes", Some(matches!(t5, Err(ToolError::ForegroundChanged(ref m)) if !m.contains("after 0 ")) && in_b.iter().map(|t| t.encode_utf16().count()).sum::<usize>() <= input::CHUNK),
+                                format!("{t5:?}; text that reached the other window (at most one chunk of {} allowed): {in_b:?}", input::CHUNK));
+                        } else {
+                            add!("keys_stop_when_window_changes", None, format!("the test could not bring its second window forward; typing gave {t5:?}"));
+                        }
+                        let before = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
+                        let c = input::click(&permits, &sel(&sa, "apply"));
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        let after = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
+                        add!("mouse_click_and_pointer_returns", Some(c.as_ref().is_ok_and(|(_, back)| *back) && after != before && after.starts_with("Applied")),
+                            format!("{c:?}; status {before:?} then {after:?}"));
+                        let enter_click = input::click(&permits, &sel(&sa, "risk_delete"));
+                        add!("mouse_refuses_consequential", Some(matches!(enter_click, Err(ToolError::Denied(_)))), format!("{enter_click:?}"));
+                    }
+                    (x, y) => add!("keys_type_unicode_reads_back", Some(false), format!("{:?} {:?}", x.err(), y.err())),
+                }
+                a.close();
+                b.close();
+            }
+            (a, b) => add!("keys_type_unicode_reads_back", Some(false), format!("{:?} {:?}", a.err(), b.err())),
+        }
+        add!("diag_person_input_during_test", None, format!("key presses and clicks by the person while the keyboard tests ran: {}", crate::keyhook::PERSON.load(Ordering::Relaxed) - person_before));
 
         finish(&app, &out, checks, Vec::new());
     });

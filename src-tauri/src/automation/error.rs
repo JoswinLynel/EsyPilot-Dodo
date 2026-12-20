@@ -18,6 +18,8 @@ pub enum ToolError {
     Unverified(String),
     /// The person (or another program) brought another window to the front, so input stopped.
     ForegroundChanged(String),
+    /// The person pressed a key or clicked while EsyPilot was typing or clicking, so it stopped.
+    PersonActed(String),
     PasswordField(String),
     Failed(String),
 }

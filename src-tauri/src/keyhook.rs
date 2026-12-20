@@ -7,7 +7,8 @@ use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
 };
 
 /// Two Esc presses within this many milliseconds.
@@ -17,6 +18,9 @@ pub const WINDOW_MS: u32 = 500;
 static EVENTS: OnceLock<Mutex<Sender<(bool, bool, u32)>>> = OnceLock::new();
 /// Key events the hook has seen (a count only), so the self-test can tell a missing hook from a missed pair.
 pub static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Key presses, clicks and wheel turns that came from the person, not from a program (counts only, nothing else is
+/// kept). Automation stops typing or clicking when this changes under it (Milestone 2 plan, section 5).
+pub static PERSON: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Default)]
 pub struct EscTwice {
@@ -76,6 +80,9 @@ pub fn start(on_stop: impl Fn() + Send + 'static) {
                 warn!("keyhook: the keyboard hook could not be installed; Esc twice will not stop tasks");
                 return;
             }
+            if SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module.map(|m| m.into()), 0).is_err() {
+                warn!("keyhook: the mouse hook could not be installed; the person's clicks will not pause automation");
+            }
             info!("keyboard hook installed");
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {} // the hook runs on this thread's message loop
@@ -88,6 +95,9 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let msg = wparam.0 as u32;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if down && kb.flags.0 & LLKHF_INJECTED.0 == 0 {
+            PERSON.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if down || msg == WM_KEYUP || msg == WM_SYSKEYUP {
             SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(tx) = EVENTS.get() {
@@ -96,6 +106,19 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
+}
+
+/// Counts the person's clicks and wheel turns (not moves); passes everything on.
+unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+        let msg = wparam.0 as u32;
+        let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
+        if press && m.flags & LLMHF_INJECTED == 0 {
+            PERSON.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
 #[cfg(test)]
