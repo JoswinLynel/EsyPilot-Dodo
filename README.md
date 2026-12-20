@@ -6,12 +6,12 @@ An EsyAI product. Separate from EsyType.
 
 ## Status
 
-**Milestone 1 (desktop foundation): built and tested, awaiting the owner's approval.** The app opens, Dodo sits on the desktop, the agent cursor moves and settings are saved, but EsyPilot cannot do tasks yet: there is no AI provider and no Windows automation until later milestones.
+**Milestone 1 (desktop foundation): approved on 20 December 2026.** Two manual checks remain open (see the report). The app opens, Dodo sits on the desktop, the agent cursor moves and settings are saved, but EsyPilot cannot do tasks yet: there is no AI provider and no Windows automation until later milestones.
 
 | Milestone | State |
 |---|---|
 | 0 Discovery and architecture | Approved |
-| 1 Desktop foundation | Built and tested, waiting for approval |
+| 1 Desktop foundation | Approved; manual checks for Esc twice and the shortcut open |
 | 2 to 9 | Not started |
 
 ## Read this first

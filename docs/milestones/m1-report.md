@@ -1,6 +1,6 @@
 # Milestone 1 report: desktop foundation
 
-Date: 20 December 2026, revised the same day after the owner's review (shortcut, Esc twice, memory, acrylic). Branch `milestone-1`. Scope from the [roadmap](roadmap.md#milestone-1-desktop-foundation): the app, its three windows, storage, logs, the shortcut and Esc twice, measured. **EsyPilot cannot do tasks yet**: there is no AI provider (Milestone 3) and no Windows automation (Milestone 2). Nothing here is mock evidence of either.
+Date: 20 December 2026, revised the same day after the owner's review (shortcut, Esc twice, memory, acrylic). **Approved by the owner on 20 December 2026** and merged into main; the manual checks in section 6 are still open. Branch `milestone-1`. Scope from the [roadmap](roadmap.md#milestone-1-desktop-foundation): the app, its three windows, storage, logs, the shortcut and Esc twice, measured. **EsyPilot cannot do tasks yet**: there is no AI provider (Milestone 3) and no Windows automation (Milestone 2). Nothing here is mock evidence of either.
 
 ## 1. What was built
 
