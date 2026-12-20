@@ -2,7 +2,8 @@
 # which they start themselves and find by process id, never by title, and close themselves.
 # When the window is shown it writes {"pid":..,"hwnd":..} to $Ready, so the test knows which window is its own.
 # Built from EsyType's bench/e2e/target-window.ps1: WinForms through PowerShell, so no SDK is needed.
-param([Parameter(Mandatory)] [string] $Ready, [string] $Title = "esypilot-fixture-$PID")
+# $Command: a file the test may write one word into, so it can change the window without input: hang, remove, rebuild.
+param([Parameter(Mandatory)] [string] $Ready, [string] $Command = "$Ready.cmd", [string] $Title = "esypilot-fixture-$PID")
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -21,8 +22,8 @@ function Field([string] $id, [string] $label, [int] $y) { Label $label 12 ($y + 
 # Menu: File > Recent > Report.txt, Edit > Clear
 $menu = New-Object System.Windows.Forms.MenuStrip; $menu.Name = 'menu'
 $file = New-Object System.Windows.Forms.ToolStripMenuItem('File'); $recent = New-Object System.Windows.Forms.ToolStripMenuItem('Recent')
-$report = New-Object System.Windows.Forms.ToolStripMenuItem('Report.txt'); [void]$recent.DropDownItems.Add($report); [void]$file.DropDownItems.Add($recent)
-$edit = New-Object System.Windows.Forms.ToolStripMenuItem('Edit'); $clear = New-Object System.Windows.Forms.ToolStripMenuItem('Clear')
+$report = New-Object System.Windows.Forms.ToolStripMenuItem('Report.txt'); $report.Add_Click({ $status.Text = 'Opened Report.txt' }); [void]$recent.DropDownItems.Add($report); [void]$file.DropDownItems.Add($recent)
+$edit = New-Object System.Windows.Forms.ToolStripMenuItem('Edit'); $clear = New-Object System.Windows.Forms.ToolStripMenuItem('Clear'); $clear.Add_Click({ $name.Text = ''; $status.Text = 'Cleared' })
 [void]$edit.DropDownItems.Add($clear); [void]$menu.Items.Add($file); [void]$menu.Items.Add($edit)
 $f.MainMenuStrip = $menu; $f.Controls.Add($menu)
 
@@ -85,5 +86,14 @@ Rebuild
 $again = Put (New-Object System.Windows.Forms.Button) 'rebuild' 720 300 160 30; $again.Text = 'Rebuild'
 $again.Add_Click({ Rebuild; $status.Text = "Rebuilt $script:generation" })
 
+$poll = New-Object System.Windows.Forms.Timer; $poll.Interval = 100
+$poll.Add_Tick({
+  if (-not (Test-Path $Command)) { return }
+  $what = (Get-Content -Raw $Command).Trim(); Remove-Item $Command -ErrorAction SilentlyContinue
+  if ($what -eq 'hang') { Start-Sleep -Seconds 30; $status.Text = 'Awake' }
+  elseif ($what -eq 'remove') { $box.Controls.Clear(); $status.Text = 'Removed' }
+  elseif ($what -eq 'rebuild') { Rebuild; $status.Text = "Rebuilt $script:generation" }
+})
+$poll.Start()
 $f.Add_Shown({ [IO.File]::WriteAllText($Ready, (@{ pid = $PID; hwnd = $f.Handle.ToInt64() } | ConvertTo-Json -Compress)) })
 [System.Windows.Forms.Application]::Run($f)

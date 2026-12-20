@@ -14,6 +14,7 @@ pub struct Fixture {
     child: Child,
     pub pid: u32,
     pub hwnd: HWND,
+    cmd: PathBuf,
 }
 
 fn script() -> PathBuf {
@@ -29,10 +30,10 @@ impl Fixture {
         let ready = scratch.join(format!("fixture-{}-{}.json", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_file(&ready);
         let child = Command::new("powershell.exe")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script()).arg("-Ready").arg(&ready)
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script()).arg("-Ready").arg(&ready).arg("-Command").arg(ready.with_extension("cmd"))
             .creation_flags(NO_CONSOLE)
             .spawn().map_err(|e| format!("fixture did not start: {e}"))?;
-        let mut fx = Fixture { pid: child.id(), child, hwnd: HWND::default() };
+        let mut fx = Fixture { pid: child.id(), child, hwnd: HWND::default(), cmd: ready.with_extension("cmd") };
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             if let Ok(text) = std::fs::read_to_string(&ready) {
@@ -56,6 +57,12 @@ impl Fixture {
             std::thread::sleep(Duration::from_millis(100));
         }
         Err("fixture window did not appear within 20 s".into())
+    }
+
+    /// Asks the fixture to do something without input: `hang` (its window stops answering for 30 s), `remove` (the
+    /// rebuilt button goes away), `rebuild` (it is replaced by a new one).
+    pub fn command(&self, what: &str) {
+        let _ = std::fs::write(&self.cmd, what);
     }
 
     /// Asks the fixture's window to close and waits for its process to end. True if it ended by itself.
