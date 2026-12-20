@@ -2,16 +2,19 @@
 //! running app so EsyPilot's own windows can be watched while other apps are driven. Writes results and quits.
 //! Each Milestone 2 step adds its checks here.
 use super::fixture::Fixture;
-use super::windows;
+use super::{apps, windows};
+use std::os::windows::process::CommandExt;
 use tauri::Manager;
 use crate::selftest::{finish, Check};
 use std::path::PathBuf;
 use std::time::Instant;
 use tauri::AppHandle;
-use ::windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOW};
+use ::windows::Win32::Foundation::{LPARAM, WPARAM};
+use ::windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW, ShowWindow, SW_HIDE, SW_SHOW, WM_CLOSE};
 
 pub fn run(app: AppHandle, out: PathBuf) {
     std::thread::spawn(move || {
+        let _ = unsafe { ::windows::Win32::System::Com::CoInitializeEx(None, ::windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let scratch = out.parent().map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         let mut checks = Vec::new();
         macro_rules! add {
@@ -56,6 +59,65 @@ pub fn run(app: AppHandle, out: PathBuf) {
                 fx.close();
             }
             Err(e) => add!("windows_finds_fixture_by_process", Some(false), e),
+        }
+
+        // Step 3: apps on Start, finding by name, launching a Store app, focusing windows.
+        match apps::installed() {
+            Ok(all) => {
+                let start = all.iter().filter(|a| a.from_start).count();
+                let shell = std::process::Command::new("powershell.exe")
+                    .args(["-NoProfile", "-Command", "(New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder').Items().Count"])
+                    .creation_flags(0x0800_0000).output().ok()
+                    .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok());
+                add!("apps_match_start_menu", Some(shell == Some(start)),
+                    format!("{start} on Start ({} Store apps), {} more from App Paths; the Shell's own count {shell:?}", all.iter().filter(|a| a.store).count(), all.len() - start));
+                let calc = apps::find(&all, "calculator").first().map(|a| (*a).clone());
+                add!("apps_find_by_name", Some(calc.as_ref().is_some_and(|c| c.store && c.id.starts_with("Microsoft.WindowsCalculator"))),
+                    format!("first match for \"calculator\": {:?}", calc.as_ref().map(|c| (&c.name, &c.id))));
+                match calc {
+                    Some(_) if !apps::running("CalculatorApp.exe").is_empty() =>
+                        add!("apps_launch_store_app", None, "Calculator is already open, so the test leaves it alone".into()),
+                    Some(calc) => {
+                        let t = Instant::now();
+                        match apps::launch_and_show(&calc, std::time::Duration::from_secs(15)) {
+                            Ok((w, by_itself)) => {
+                                let ms = t.elapsed().as_millis();
+                                add!("apps_launch_store_app", Some(true), format!("window {} of {} in front after {ms} ms ({}); app id {:?}",
+                                    w.class, w.image.rsplit('\\').next().unwrap_or(""), if by_itself { "Windows put it there" } else { "EsyPilot brought it forward" },
+                                    apps::window_app_id(windows::hwnd(w.hwnd))));
+                                {
+                                    unsafe { let _ = PostMessageW(Some(windows::hwnd(w.hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+                                    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+                                    let mut gone = false;
+                                    while Instant::now() < deadline && !gone {
+                                        std::thread::sleep(std::time::Duration::from_millis(200));
+                                        gone = !windows::list().iter().any(|x| x.hwnd == w.hwnd);
+                                    }
+                                    let until = Instant::now() + std::time::Duration::from_secs(10);
+                                    while Instant::now() < until && !apps::running("CalculatorApp.exe").is_empty() {
+                                        std::thread::sleep(std::time::Duration::from_millis(250));
+                                    }
+                                    add!("apps_closes_what_it_started", Some(gone), format!("Calculator's window closed {gone}; its process ended within 10 s {} (Windows ends suspended Store apps itself; the test never stops them)", apps::running("CalculatorApp.exe").is_empty()));
+                                }
+                            }
+                            Err(e) => add!("apps_launch_store_app", Some(false), e),
+                        }
+                    }
+                    None => add!("apps_launch_store_app", None, "Calculator is not installed".into()),
+                }
+            }
+            Err(e) => add!("apps_match_start_menu", Some(false), e),
+        }
+        match (Fixture::start(&scratch), Fixture::start(&scratch)) {
+            (Ok(a), Ok(b)) => {
+                let first = apps::focus_window(a.hwnd);
+                let second = apps::focus_window(b.hwnd);
+                let back = apps::focus_window(a.hwnd);
+                add!("apps_focus_window", Some(first && second && back), format!("first fixture {first}, second {second}, first again {back}"));
+                a.close();
+                b.close();
+            }
+            (a, b) => add!("apps_focus_window", Some(false), format!("{:?} {:?}", a.err(), b.err())),
         }
 
         finish(&app, &out, checks, Vec::new());
