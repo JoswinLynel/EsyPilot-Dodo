@@ -1,0 +1,249 @@
+import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { listen } from "@tauri-apps/api/event";
+import "../styles/pilot.css";
+import "./main.css";
+import { appState, cursorDemo, saveSettings, settingNames, type AppState, type Settings, type Tone } from "../shared/api";
+import { tones } from "../dodo/character";
+import { Character, pack } from "../dodo/view";
+
+type Page = "home" | "tasks" | "insights" | "dodo" | "settings" | "help";
+const pages: { id: Page; label: string; icon: string }[] = [
+  { id: "home", label: "Home", icon: "i-home" },
+  { id: "tasks", label: "Tasks", icon: "i-tasks" },
+  { id: "insights", label: "Insights", icon: "i-insights" },
+  { id: "dodo", label: "Dodo", icon: "i-dodo" },
+];
+
+function Icon({ id }: { id: string }) {
+  return <svg className="icon" aria-hidden="true"><use href={`#${id}`} /></svg>;
+}
+
+const greeting = (h = new Date().getHours()) => (h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening");
+const today = () => new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+const keys = (shortcut: string) => shortcut.split("+").map((k) => <kbd key={k}>{k}</kbd>);
+
+/** Dodo's world: the one rich moment on a page. */
+function Field({ tone, children }: { tone: Tone; children?: ReactNode }) {
+  return (
+    <section className="field" aria-label="Ask EsyPilot">
+      <svg className="hills" viewBox="0 0 954 264" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 176 C170 130 320 160 470 150 C640 138 760 100 954 124 L954 264 L0 264 Z" fill="#d4edc6" />
+        <path d="M0 212 C190 180 360 204 540 190 C700 178 820 160 954 174 L954 264 L0 264 Z" fill="#b9e0a4" />
+        <path d="M420 264 C560 226 680 212 790 216 C880 220 930 232 954 240 L954 264 Z" fill="#9fd389" />
+      </svg>
+      <div className="field-dodo"><Character mood="idle" tone={tone} scale={160 / pack.width} /></div>
+      {children}
+    </section>
+  );
+}
+
+function Empty({ title, children }: { title: string; children: string }) {
+  return (
+    <div className="empty">
+      <p className="empty-title">{title}</p>
+      <p className="small">{children}</p>
+    </div>
+  );
+}
+
+function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return <button className="switch" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} />;
+}
+
+function Head({ title, sub, children }: { title: string; sub?: string; children?: ReactNode }) {
+  return (
+    <header className="head">
+      <div><h1 className="title">{title}</h1>{sub && <p className="sub">{sub}</p>}</div>
+      {children}
+    </header>
+  );
+}
+
+function DodoControls({ s, change }: { s: Settings; change: (n: Partial<Settings>) => void }) {
+  return (
+    <>
+      <div className="row">
+        <div className="preview"><Character mood="idle" tone={s.tone} scale={56 / pack.width} /></div>
+        <div className="row-text">Show Dodo<span className="small">Dodo sits at the bottom right and shows what EsyPilot is doing. Off, a small capsule takes its place. EsyPilot works the same either way.</span></div>
+        <Switch label="Show Dodo" checked={s.dodo} onChange={(v) => change({ dodo: v })} />
+      </div>
+      <div className="row">
+        <div className="row-text" id="tone-label">Colour</div>
+        <div className="swatches" role="radiogroup" aria-labelledby="tone-label">
+          {tones.map((t) => {
+            const [top, bottom] = pack.swatch(t.id);
+            return (
+              <button key={t.id} className="swatch" role="radio" aria-checked={s.tone === t.id} aria-label={t.name} title={t.name}
+                style={{ background: `linear-gradient(${top}, ${bottom})` }} onClick={() => change({ tone: t.id })} />
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function App() {
+  const [page, setPage] = useState<Page>("home");
+  const [state, setState] = useState<AppState | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    appState().then(setState);
+    const un = listen<AppState>("settings", (e) => setState(e.payload));
+    return () => { un.then((f) => f()); };
+  }, []);
+  const change = (next: Partial<Settings>) => {
+    if (!state) return;
+    setError("");
+    saveSettings({ ...state.settings, ...next }).then(setState, (e) => setError(String(e)));
+  };
+  const preview = () => { setError(""); cursorDemo().catch((e) => setError(String(e))); };
+  const s = state?.settings;
+  const problem = state?.problem;
+  const nav = (id: Page, label: string, icon: string) => (
+    <button key={id} className="nav" aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>
+      <Icon id={icon} />{label}
+    </button>
+  );
+  return (
+    <div className="shell">
+      <nav className="side glass" aria-label="Sections">
+        <span className="wordmark">EsyPilot</span>
+        {pages.map((p) => nav(p.id, p.label, p.icon))}
+        <span className="side-gap" />
+        {nav("help", "Help", "i-help")}
+        {nav("settings", "Settings", "i-settings")}
+        <div className="side-status"><span className="dot careful" aria-hidden="true" />No AI provider yet</div>
+      </nav>
+
+      <main className="main">
+        <div className="page">
+          {(problem?.kept || (problem?.reset.length ?? 0) > 0) && (
+            <div className="banner" role="status">
+              <Icon id="i-alert" />
+              <p>
+                {problem?.kept
+                  ? `EsyPilot’s database could not be read, so it started a new one. The old one is kept as ${problem.kept}.`
+                  : `Some settings could not be read and went back to their defaults: ${problem?.reset.map((k) => settingNames[k] ?? k).join(", ")}.`}
+              </p>
+            </div>
+          )}
+          {error && <div className="banner" role="alert"><Icon id="i-alert" /><p>{error}</p></div>}
+
+          {page === "home" && s && (
+            <>
+              <Head title={greeting()} sub={today()}><span className="pill">AI not set up</span></Head>
+              <Field tone={s.tone}>
+                <div className="field-text">
+                  <h2>Ask once. See every step.</h2>
+                  <p>EsyPilot works in your apps while you watch, and asks before anything that can’t be undone.</p>
+                </div>
+                <div className="ask glass">
+                  <span className="ask-text">Tasks start once you choose an AI provider, in the next milestone</span>
+                  <span className="keys" aria-label={`Shortcut ${s.shortcut}`}>{keys(s.shortcut)}</span>
+                </div>
+              </Field>
+              <section className="card" aria-labelledby="recent">
+                <div className="card-head"><h2 id="recent" className="card-title">Recent tasks</h2></div>
+                <Empty title="No tasks yet">Tasks you ask for show up here with every step and what EsyPilot checked.</Empty>
+              </section>
+            </>
+          )}
+
+          {page === "tasks" && (
+            <>
+              <Head title="Tasks" />
+              <section className="card"><Empty title="No tasks yet">Every task keeps its steps, approvals and results here, so you can see what EsyPilot did and when.</Empty></section>
+            </>
+          )}
+
+          {page === "insights" && (
+            <>
+              <Head title="Insights" />
+              <section className="card"><Empty title="Nothing to count yet">Tasks done, time saved and AI use by provider show up here once you have run some tasks.</Empty></section>
+            </>
+          )}
+
+          {page === "dodo" && s && (
+            <>
+              <Head title="Dodo" sub="Your desktop companion" />
+              <Field tone={s.tone}>
+                <div className="field-text">
+                  <h2>Click Dodo to talk to it</h2>
+                  <p>Or tap {s.shortcut} to type, and hold it to talk. Dodo shows what EsyPilot is doing and never acts by itself.</p>
+                </div>
+              </Field>
+              <section className="card"><DodoControls s={s} change={change} /></section>
+              <p className="small">This Dodo is a placeholder drawn in code. The finished character, its activities and its outfits replace it without changing anything else.</p>
+            </>
+          )}
+
+          {page === "settings" && s && state && (
+            <>
+              <Head title="Settings" />
+              <div className="grid">
+                <section className="card" aria-label="Dodo"><div className="card-head"><h2 className="card-title">Dodo</h2></div><DodoControls s={s} change={change} /></section>
+                <section className="card" aria-label="Agent cursor">
+                  <div className="card-head"><h2 className="card-title">Agent cursor</h2></div>
+                  <div className="row">
+                    <div className="row-text">Show where EsyPilot acts<span className="small">A green arrow moves to each control EsyPilot uses. It is not your mouse pointer, it never clicks for you, and it is left out of screenshots.</span></div>
+                    <div className="row-actions">
+                      <button className="btn" onClick={preview} disabled={!s.cursor}>Preview</button>
+                      <Switch label="Show where EsyPilot acts" checked={s.cursor} onChange={(v) => change({ cursor: v })} />
+                    </div>
+                  </div>
+                </section>
+                <section className="card" aria-label="Shortcut">
+                  <div className="card-head"><h2 className="card-title">Shortcut</h2></div>
+                  <div className="row">
+                    <div className="row-text">Hold to talk, tap to type<span className="small">Works in any app. Press Esc twice to stop EsyPilot at any time.</span></div>
+                    <span className="row-actions" style={{ gap: 4 }}>{keys(s.shortcut)}</span>
+                  </div>
+                  {!state.shortcut_ok && <p className="warn"><span className="dot careful" aria-hidden="true" />Another app already uses this shortcut, so it does nothing. Close that app and restart EsyPilot.</p>}
+                </section>
+                <section className="card" aria-label="Your data">
+                  <div className="card-head"><h2 className="card-title">Your data</h2></div>
+                  <div className="row">
+                    <div className="row-text">Kept on this PC only<span className="small">Settings, history and logs. API keys go in Windows Credential Manager, never here.</span><span className="path">{state.data_dir}</span></div>
+                  </div>
+                </section>
+                <section className="card" aria-label="About">
+                  <div className="card-head"><h2 className="card-title">About</h2></div>
+                  <div className="row"><div className="row-text">Version</div><span className="small num">{state.version}</span></div>
+                </section>
+              </div>
+            </>
+          )}
+
+          {page === "help" && s && (
+            <>
+              <Head title="Help" />
+              <section className="card help">
+                <p>{keys(s.shortcut)} held: talk to EsyPilot. Tapped: type to it.</p>
+                <p><kbd>Esc</kbd> twice: stop whatever EsyPilot is doing, wherever you are.</p>
+                <p className="small">Closing this window keeps EsyPilot in the tray, so the shortcut keeps working. Quit it from the tray icon.</p>
+              </section>
+            </>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<StrictMode><Icons /><App /></StrictMode>);
+
+function Icons() {
+  return (
+    <svg className="sr-only" aria-hidden="true" focusable="false"><defs>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" /></symbol>
+      <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9" /></symbol>
+      <symbol id="i-insights" viewBox="0 0 24 24"><path d="M5 20v-8M10 20V6M15 20v-9M20 20V4" /></symbol>
+      <symbol id="i-dodo" viewBox="0 0 24 24"><path d="M5 19c0-7 3-13 7-13s7 6 7 13z" /><path d="M10 13h.01M14 13h.01" /></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5l9 16H3z" /><path d="M12 10v4M12 17v.01" /></symbol>
+    </defs></svg>
+  );
+}

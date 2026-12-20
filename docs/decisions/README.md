@@ -1,28 +1,34 @@
 # Decision log
 
-Each decision: status, the choice, the alternatives considered, and why. "Owner" means the decision changes product behaviour, privacy or design and waits for the owner. All are from Milestone 0, 19 December 2026.
+Each decision: status, the choice, the alternatives considered, and why. "Owner" means the decision changes product behaviour, privacy or design and waits for the owner. All are from Milestone 0, 19 December 2026. The owner approved Milestone 0 with the recommendations on 19 December 2026: every decision is accepted except D-011 (Dodo art) and D-016 (Outlook account and test mailbox), which stay open until Milestones 4 and 2. Also accepted: the stage sentence "Ask once. See every step." and the roadmap changes (Outlook spike in Milestone 2, new Milestone 6.5).
 
 | ID | Decision | Status |
 |---|---|---|
-| D-001 | One Rust core process; windows are views | Proposed |
-| D-002 | Keep Tauri 2, React, TypeScript and Rust | Proposed |
-| D-003 | The secondary cursor is a native window | Proposed |
-| D-004 | UI Automation through the `windows` crate | Proposed |
-| D-005 | App adapters plus generic tools; elements by id | Proposed |
-| D-006 | Three provider adapters | Proposed |
-| D-007 | Keys in Credential Manager through `windows` | Proposed |
-| D-008 | SQLite in Rust only | Proposed |
-| D-009 | Local Whisper, batch on release, Base default | Proposed |
-| D-010 | Windows OneCore voices for speech | Proposed |
+| D-001 | One Rust core process; windows are views | Accepted |
+| D-002 | Keep Tauri 2, React, TypeScript and Rust | Accepted |
+| D-003 | The secondary cursor is a native window | Accepted |
+| D-004 | UI Automation through the `windows` crate | Accepted |
+| D-005 | App adapters plus generic tools; elements by id | Accepted |
+| D-006 | Three provider adapters | Accepted |
+| D-007 | Keys in Credential Manager through `windows` | Accepted |
+| D-008 | SQLite in Rust only | Accepted |
+| D-009 | Local Whisper, batch on release, Base default | Accepted |
+| D-010 | Windows OneCore voices for speech | Accepted |
 | D-011 | Dodo as sprite packs; reduced first customisation; art pipeline | **Owner** |
-| D-012 | Approvals bound to the payload; no auto-proceed on consequential steps | Proposed |
-| D-013 | Default shortcut Ctrl+Alt+Space | **Owner** |
-| D-014 | Dodo is the companion; the arrow is the cursor and the fallback capsule | **Owner** |
-| D-015 | House chrome; sage green only for EsyPilot's identity | **Owner** |
+| D-012 | Approvals bound to the payload; no auto-proceed on consequential steps | Accepted |
+| D-013 | Default shortcut Ctrl+Alt+Space | Accepted (owner) |
+| D-014 | Dodo is the companion; the arrow is the cursor and the fallback capsule | Accepted (owner) |
+| D-015 | House chrome; sage green only for EsyPilot's identity | Accepted (owner) |
 | D-016 | Outlook: new Outlook through UI Automation first | **Owner** (account type, test mailbox) |
-| D-017 | No browser or web-mail automation in the first release | Proposed |
-| D-018 | No payments or purchases in the first release | **Owner** |
-| D-019 | Locations | Proposed |
+| D-017 | No browser or web-mail automation in the first release | Accepted |
+| D-018 | No payments or purchases in the first release | Accepted (owner) |
+| D-019 | Locations | Accepted |
+| D-020 | The arrow is only the agent cursor; the capsule uses the wordmark | Accepted (owner, 19 Dec) |
+| D-021 | Dodo's look lives in a character pack behind one interface, in the Dodo window only | Accepted (owner, 19 Dec) |
+| D-022 | The Rust core tells Dodo only the assistant state and sizes Dodo's window on request | Accepted (owner, 19 Dec) |
+| D-023 | A small log rotator instead of `tracing` for now | Accepted |
+| D-024 | Settings in SQLite, read key by key, with recovery | Accepted |
+| D-025 | Dodo's panel is part of the Dodo window and takes focus only while open | Accepted |
 
 ## D-001 One Rust core process; windows are views
 
@@ -99,3 +105,43 @@ The brief allows them with confirmation. Proposed: excluded entirely until there
 ## D-019 Locations
 
 Source in `D:\AI Projects\Projects\EsyPilot - Dodo` (this repository). App data in `%LOCALAPPDATA%\EsyAI\EsyPilot`. Build output, models and test tools on D: under `D:\AI Projects\Tools\esypilot\`, because C: has about 15 GB free.
+
+## D-020 The arrow is only the agent cursor; the capsule uses the wordmark (owner, 19 Dec 2026)
+
+Amends D-014. The owner's arrow, traced from the icon reference and turned to point right (`src-tauri/assets/arrow.json`), is used for the secondary agent cursor and nothing else: not Dodo, not the capsule. When Dodo is off, the capsule shows the wordmark "EsyPilot." and the assistant state in words.
+
+## D-021 Dodo's look lives in a character pack behind one interface, in the Dodo window only (owner, 19 Dec 2026)
+
+Dodo follows the owner's three character references: soft, rounded, blob-like and expressive, with large eyes, and customisable. A character pack (`src/dodo/packs/`) implements one small interface: its size and a function that draws a pose (mood, blink, where the eyes look, squash). The animator (`src/dodo/animator.ts`) turns the assistant state and idle timers into poses and draws only when something changes. Milestone 1 ships a placeholder pack drawn in code; the final art replaces that one file (a sprite pack implements the same interface). Body colour stays stone with a sage accent (D-015), and the colour is pack data so colourways do not need new art.
+
+## D-022 The Rust core tells Dodo only the assistant state and sizes Dodo's window on request (owner, 19 Dec 2026)
+
+The core emits `assistant://state` (idle, listening, stopped; later thinking, acting, waiting, done) and knows nothing about characters, frames or sizes. The Dodo page asks for its window size with `dodo_layout`, which the core clamps and places at the bottom right of the work area. A new character, or a different size, needs no Rust change.
+
+## D-023 A small log rotator instead of `tracing` for now
+
+`tracing-subscriber` and `tracing-appender` are not on this PC and would be downloads. Milestone 1 needs only daily files kept for 7 days, which is about forty lines (`src-tauri/src/logs.rs`). Revisit in Milestone 3 if stage timings need spans.
+
+## D-024 Settings in SQLite, read key by key, with recovery
+
+Settings are rows in the `settings` table (key, JSON value), so one bad value resets only that setting, and the window says which. A database that cannot be read is kept aside under a new name and a fresh one is started; the window says where the old one is. Migrations by `PRAGMA user_version`, one table at a time as milestones need them.
+
+## D-025 Dodo's panel is part of the Dodo window and takes focus only while open
+
+One window instead of two: at rest the window cannot be activated (`WS_EX_NOACTIVATE`), so clicking Dodo never takes focus from the person's app. Opening the panel makes the window focusable and focuses the text field; closing it makes it unfocusable again and gives focus back to the window that had it.
+
+
+## D-026 EsyPilot's own look: white and moss green, glass only where it floats (owner, 20 Dec 2026)
+
+Replaces the EsyAI house kit for EsyPilot (amends D-015 and the Milestone 0 design direction). The owner found that EsyPilot looked exactly like EsyType, asked for a full change without the house skill, then approved a green and white design with iOS-style glass. Details in [design direction](../design/direction.md).
+
+- White pages, moss `#2f6b45` for the main action, Segoe UI Variable (built in), a morning field with Dodo as the one rich moment. Styles in `src/styles/pilot.css`; the house kit files and the Instrument Serif font are no longer in the project.
+- Glass only on the floating layer (sidebar, ask bar, capsule, panel), with solid fallbacks for reduced transparency and more contrast. CSS cannot blur other apps behind the Dodo window, so the capsule and panel are nearly solid until Windows acrylic is tried there.
+- Dodo's colour is a setting (`tone`: mint, sky, peach or stone; mint by default), saved in SQLite like the others and drawn only by the character pack. Amends D-015 (stone with a sage scarf) and D-021 (colour as pack data): packs now draw all four colours and a face for the capsule and panel.
+- The capsule shows Dodo's face, "EsyPilot" and the state in words, on dark moss glass, after the owner's picture. Amends D-020, which had the wordmark in the capsule. The arrow stays the agent cursor only.
+
+## D-027 Esc twice is tested with keys from another process and window
+
+On the development PC, keys sent with `SendInput` by the EsyPilot program, and any keys sent while an EsyPilot window was in front, reached no low-level keyboard hook at all: not EsyPilot's, not a separate listener's, even with the hook just reinstalled. The same keys sent by a separate small program with its own window in front reached every hook, EsyPilot's included. The cause is not found. So the self-test starts a helper (`esypilot --press-esc <gap>`) that opens a window of its own, brings it to the front and presses Esc there, which is also the real case: Esc while EsyPilot works in another app. `src-tauri/examples/hooktest.rs` reproduces the hook check.
+
+Open: whether real key presses reach the hook while an EsyPilot window is in front. Needs the owner to press Esc twice by hand with EsyPilot in front (Milestone 2 manual check).

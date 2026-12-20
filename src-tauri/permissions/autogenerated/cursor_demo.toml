@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cursor-demo"
+description = "Enables the cursor_demo command without any pre-configured scope."
+commands.allow = ["cursor_demo"]
+
+[[permission]]
+identifier = "deny-cursor-demo"
+description = "Denies the cursor_demo command without any pre-configured scope."
+commands.deny = ["cursor_demo"]

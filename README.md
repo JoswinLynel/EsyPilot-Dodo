@@ -6,16 +6,17 @@ An EsyAI product. Separate from EsyType.
 
 ## Status
 
-**Milestone 0 (discovery and architecture): awaiting the owner's approval.** There is no application code yet, by design. Nothing in this repository works as a product today.
+**Milestone 1 (desktop foundation): built and tested, awaiting the owner's approval.** The app opens, Dodo sits on the desktop, the agent cursor moves and settings are saved, but EsyPilot cannot do tasks yet: there is no AI provider and no Windows automation until later milestones.
 
 | Milestone | State |
 |---|---|
-| 0 Discovery and architecture | Documents written, waiting for approval |
-| 1 Desktop foundation | Not started |
+| 0 Discovery and architecture | Approved |
+| 1 Desktop foundation | Built and tested, waiting for approval |
 | 2 to 9 | Not started |
 
 ## Read this first
 
+- [Milestone 1 report](docs/milestones/m1-report.md): what was built, the test results and measurements, and what is still open.
 - [Milestone 0 report](docs/milestones/m0-report.md): what was inspected, what was found, and the decisions that need the owner.
 - [Product requirements](docs/product/requirements.md)
 - [Architecture overview](docs/architecture/overview.md)

@@ -180,7 +180,7 @@ Deliberately not added: a UI Automation wrapper crate (EsyType already drives UI
 EsyPilot-Dodo/
   src/                      React views
     windows/main/  windows/dodo/
-    components/  features/  state/  styles/ (EsyAI kit)  types/
+    components/  features/  state/  styles/ (EsyPilot's own look, D-026)  types/
   src-tauri/src/
     main.rs                 setup, windows, tray
     commands/               Tauri commands per area

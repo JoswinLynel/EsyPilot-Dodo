@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dodo",
+  "description": "Dodo's window: reads the app's state and asks for its size and opens or closes its panel. It cannot change settings.",
+  "windows": ["dodo"],
+  "permissions": ["core:default", "allow-app-state", "allow-dodo-layout"]
+}

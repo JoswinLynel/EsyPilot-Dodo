@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dodo-layout"
+description = "Enables the dodo_layout command without any pre-configured scope."
+commands.allow = ["dodo_layout"]
+
+[[permission]]
+identifier = "deny-dodo-layout"
+description = "Denies the dodo_layout command without any pre-configured scope."
+commands.deny = ["dodo_layout"]

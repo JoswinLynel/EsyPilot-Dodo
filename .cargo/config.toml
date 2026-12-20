@@ -1,0 +1,4 @@
+# The C runtime is linked into esypilot.exe, so it runs on a PC without the Visual C++ Redistributable
+# (EsyType learnt this on 2 Dec 2026: "MSVCP140.dll was not found").
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,427 @@
+// No console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[macro_use]
+mod logs;
+mod keyhook;
+mod overlay;
+mod selftest;
+mod storage;
+
+use serde::Serialize;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use storage::Settings;
+use tauri::menu::CheckMenuItem;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Held this long, the shortcut means "talk"; released sooner, it was a tap and opens the panel to type (D-013).
+const HOLD_MS: u64 = 300;
+
+pub struct Shared {
+    pub settings: Mutex<Settings>,
+    problem: Mutex<Problem>,
+    db: Mutex<rusqlite::Connection>,
+    pub cursor: Option<overlay::Cursor>,
+    dodo_menu: Mutex<Option<CheckMenuItem<Wry>>>,
+    shortcut_ok: Mutex<bool>,
+    held: Mutex<Option<(u64, Instant)>>,
+    presses: AtomicU64,
+    pub state: Mutex<&'static str>,
+    pub esc_twice: AtomicU32,
+    /// The window that had the focus before Dodo's panel opened, to give it back.
+    focus_before_panel: Mutex<isize>,
+}
+
+/// Shown in the main window when something could not be read at start.
+#[derive(Serialize, Clone, Default)]
+struct Problem {
+    reset: Vec<String>,
+    kept: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct AppState {
+    settings: Settings,
+    problem: Problem,
+    shortcut_ok: bool,
+    version: &'static str,
+    data_dir: String,
+}
+
+pub fn data_dir() -> std::path::PathBuf {
+    // ESYPILOT_DATA_DIR keeps tests away from the person's own data.
+    if let Some(d) = std::env::var_os("ESYPILOT_DATA_DIR") {
+        return d.into();
+    }
+    std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA is set on Windows")).join("EsyAI").join("EsyPilot")
+}
+
+fn app_state_of(app: &AppHandle) -> AppState {
+    let s = app.state::<Shared>();
+    let st = AppState {
+        settings: s.settings.lock().unwrap().clone(),
+        problem: s.problem.lock().unwrap().clone(),
+        shortcut_ok: *s.shortcut_ok.lock().unwrap(),
+        version: env!("CARGO_PKG_VERSION"),
+        data_dir: data_dir().display().to_string(),
+    };
+    st
+}
+
+/// The assistant's state, the only thing Dodo is told about the agent (D-022).
+pub fn set_state(app: &AppHandle, state: &'static str) {
+    *app.state::<Shared>().state.lock().unwrap() = state;
+    let _ = app.emit("assistant://state", state);
+}
+
+#[tauri::command]
+fn app_state(app: AppHandle) -> AppState {
+    app_state_of(&app)
+}
+
+/// Main window only (capabilities/main.json).
+#[tauri::command]
+fn save_settings(app: AppHandle, settings: Settings) -> Result<AppState, String> {
+    apply_settings(&app, settings)?;
+    Ok(app_state_of(&app))
+}
+
+/// Dodo's colours; the front end draws them (decision D-026).
+const TONES: [&str; 4] = ["mint", "sky", "peach", "stone"];
+
+pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<(), String> {
+    if !TONES.contains(&new.tone.as_str()) {
+        return Err(format!("\"{}\" is not one of Dodo's colours.", new.tone));
+    }
+    let key = valid_shortcut(&new.shortcut).ok_or_else(|| format!("\"{}\" is not a shortcut EsyPilot can use. Use a key with Ctrl, Alt or Win.", new.shortcut))?;
+    let s = app.state::<Shared>();
+    let old = s.settings.lock().unwrap().clone();
+    if old.shortcut != new.shortcut {
+        let gs = app.global_shortcut();
+        gs.register(key).map_err(|e| format!("{} could not be used: {e}. Another app may own it.", new.shortcut))?;
+        if let Some(k) = valid_shortcut(&old.shortcut) {
+            let _ = gs.unregister(k);
+        }
+        *s.shortcut_ok.lock().unwrap() = true;
+    }
+    storage::save_settings(&s.db.lock().unwrap(), &new).map_err(|e| format!("Settings could not be saved: {e}"))?;
+    s.problem.lock().unwrap().reset.clear();
+    if !new.cursor {
+        if let Some(c) = &s.cursor {
+            c.hide();
+        }
+    }
+    if let Some(m) = s.dodo_menu.lock().unwrap().as_ref() {
+        let _ = m.set_checked(new.dodo);
+    }
+    info!("settings saved: dodo {}, cursor {}, shortcut {}, colour {}", new.dodo, new.cursor, new.shortcut, new.tone);
+    *s.settings.lock().unwrap() = new;
+    let _ = app.emit("settings", app_state_of(app));
+    Ok(())
+}
+
+fn valid_shortcut(text: &str) -> Option<Shortcut> {
+    use tauri_plugin_global_shortcut::Modifiers;
+    let k: Shortcut = text.parse().ok()?;
+    k.mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER).then_some(k)
+}
+
+/// Main window only: shows the agent cursor visiting points on every monitor, then hides it.
+#[tauri::command]
+fn cursor_demo(app: AppHandle) -> Result<(), String> {
+    let s = app.state::<Shared>();
+    if !s.settings.lock().unwrap().cursor {
+        return Err("The agent cursor is off.".into());
+    }
+    let cursor = s.cursor.clone().ok_or("The agent cursor could not be created on this PC.")?;
+    std::thread::spawn(move || {
+        for m in overlay::monitors() {
+            let (w, h) = (m.work_right - m.work_left, m.work_bottom - m.work_top);
+            for (fx, fy) in [(0.5, 0.5), (0.2, 0.25), (0.8, 0.3), (0.7, 0.75), (0.3, 0.7)] {
+                cursor.move_to(m.work_left + (w as f64 * fx) as i32, m.work_top + (h as f64 * fy) as i32);
+                cursor.wait_settled(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(450));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        cursor.hide();
+    });
+    Ok(())
+}
+
+/// Dodo window only. The Dodo page asks for its size (its character pack decides it, D-022); the core places the window
+/// at the bottom right. `panel` makes the window focusable and focused (D-025); otherwise it can never take focus.
+#[tauri::command]
+fn dodo_layout(app: AppHandle, window: WebviewWindow, width: f64, height: f64, panel: bool) {
+    let (w, h) = (width.clamp(40.0, 480.0), height.clamp(40.0, 720.0));
+    place_bottom_right(&window, w, h);
+    let Ok(hwnd) = window.hwnd() else { return };
+    let hwnd = HWND(hwnd.0 as _);
+    let s = app.state::<Shared>();
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let no_activate = WS_EX_NOACTIVATE.0 as isize;
+        if panel {
+            if ex & no_activate != 0 {
+                *s.focus_before_panel.lock().unwrap() = GetForegroundWindow().0 as isize;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !no_activate);
+                let _ = window.set_focusable(true);
+                let _ = window.set_focus(); // focuses the page inside
+                let _ = SetForegroundWindow(hwnd); // allowed: the click or shortcut that opened the panel came to EsyPilot
+            }
+        } else if ex & no_activate == 0 {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | no_activate);
+            let _ = window.set_focusable(false);
+            let before = HWND(std::mem::take(&mut *s.focus_before_panel.lock().unwrap()) as _);
+            if GetForegroundWindow() == hwnd && !before.is_invalid() && IsWindow(Some(before)).as_bool() {
+                let _ = SetForegroundWindow(before);
+            }
+        }
+    }
+}
+
+/// Sizes and places a window at the bottom right of the primary work area in one step, without activating it.
+fn place_bottom_right(win: &WebviewWindow, w: f64, h: f64) {
+    if let (Ok(Some(m)), Ok(hwnd)) = (win.primary_monitor(), win.hwnd()) {
+        let sf = m.scale_factor();
+        let area = m.work_area();
+        let (pw, ph) = ((w * sf).round() as i32, (h * sf).round() as i32);
+        let margin = (12.0 * sf) as i32;
+        let x = area.position.x + area.size.width as i32 - pw - margin;
+        let y = area.position.y + area.size.height as i32 - ph - margin;
+        unsafe {
+            let _ = SetWindowPos(HWND(hwnd.0 as _), Some(HWND_TOPMOST), x, y, pw, ph, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+}
+
+fn create_dodo(app: &AppHandle) -> tauri::Result<()> {
+    let win = WebviewWindowBuilder::new(app, "dodo", WebviewUrl::App("dodo.html".into()))
+        .title("Dodo")
+        .inner_size(120.0, 120.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focusable(false)
+        .focused(false)
+        .visible(false) // shown by the page's first dodo_layout, once it knows its size
+        .build()?;
+    if let Ok(h) = win.hwnd() {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND};
+        let hwnd = HWND(h.0 as _);
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize);
+            let round = DWMWCP_DONOTROUND; // a transparent window: Windows must not round or outline it
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const core::ffi::c_void, std::mem::size_of_val(&round) as u32);
+        }
+    }
+    Ok(())
+}
+
+/// Opens the main window, making it again if it was closed: closing it frees its memory, the core keeps running.
+pub fn open_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("EsyPilot")
+        .inner_size(1120.0, 740.0)
+        .min_inner_size(860.0, 600.0)
+        .build()
+    {
+        Ok(w) => {
+            let _ = w.set_focus();
+        }
+        Err(e) => warn!("main window could not be opened: {e}"),
+    }
+}
+
+fn create_tray(app: &AppHandle, dodo_on: bool) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let open = MenuItem::with_id(app, "open", "Open EsyPilot", true, None::<&str>)?;
+    let dodo = CheckMenuItem::with_id(app, "dodo", "Show Dodo", true, dodo_on, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit EsyPilot", true, None::<&str>)?;
+    *app.state::<Shared>().dodo_menu.lock().unwrap() = Some(dodo.clone());
+    let menu = Menu::with_items(app, &[&open, &dodo, &quit])?;
+    TrayIconBuilder::with_id("main")
+        .icon(app.default_window_icon().cloned().expect("app icon"))
+        .tooltip("EsyPilot")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| match e.id().as_ref() {
+            "open" => open_main(app),
+            "dodo" => {
+                let mut new = app.state::<Shared>().settings.lock().unwrap().clone();
+                new.dodo = !new.dodo;
+                if let Err(e) = apply_settings(app, new) {
+                    warn!("{e}");
+                }
+            }
+            "quit" => {
+                info!("quit from the tray");
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                open_main(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+pub fn on_shortcut(app: &AppHandle, state: ShortcutState) {
+    let s = app.state::<Shared>();
+    match state {
+        ShortcutState::Pressed => {
+            let mut held = s.held.lock().unwrap();
+            if held.is_some() {
+                return; // key repeat while held
+            }
+            let press = s.presses.fetch_add(1, Ordering::SeqCst) + 1;
+            *held = Some((press, Instant::now()));
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(HOLD_MS));
+                if app.state::<Shared>().held.lock().unwrap().is_some_and(|(p, _)| p == press) {
+                    set_state(&app, "listening"); // speech arrives in Milestone 4; Dodo shows it is listening
+                }
+            });
+        }
+        ShortcutState::Released => {
+            let Some((_, at)) = s.held.lock().unwrap().take() else { return };
+            if at.elapsed() < Duration::from_millis(HOLD_MS) {
+                let _ = app.emit_to("dodo", "dodo://open-panel", ());
+            } else {
+                set_state(app, "idle");
+            }
+        }
+    }
+}
+
+fn on_esc_twice(app: &AppHandle) {
+    let s = app.state::<Shared>();
+    s.esc_twice.fetch_add(1, Ordering::SeqCst);
+    info!("Esc twice: stop requested (no task was running)");
+    *s.held.lock().unwrap() = None;
+    if let Some(c) = &s.cursor {
+        c.hide();
+    }
+    let _ = app.emit_to("dodo", "dodo://close-panel", ());
+    set_state(app, "stopped");
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1200));
+        if *app.state::<Shared>().state.lock().unwrap() == "stopped" {
+            set_state(&app, "idle");
+        }
+    });
+}
+
+/// Windows 11 slows a background program that has been idle a while; EsyType found that delayed its start by seconds.
+fn no_power_throttling() {
+    use windows::Win32::System::Threading::*;
+    let off = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0,
+    };
+    let ok = unsafe { SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &off as *const _ as *const core::ffi::c_void, std::mem::size_of_val(&off) as u32) };
+    info!("power throttling off: {}", ok.is_ok());
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--press-esc") {
+        std::process::exit(selftest::press_esc(&args[i + 1..])); // the self-test's key helper; starts nothing else
+    }
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    logs::init(dir.join("logs"));
+    info!("EsyPilot {} starting", env!("CARGO_PKG_VERSION"));
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        logs::write("ERROR", &format!("stopped unexpectedly: {p}"));
+        default_hook(p);
+    }));
+    no_power_throttling();
+    let (db, kept) = storage::open(&dir.join("esypilot.db"));
+    let (mut settings, reset) = storage::load_settings(&db);
+    let mut reset = reset;
+    if valid_shortcut(&settings.shortcut).is_none() {
+        settings.shortcut = Settings::default().shortcut;
+        reset.push("shortcut".into());
+    }
+    if !reset.is_empty() {
+        warn!("settings reset to defaults: {}", reset.join(", "));
+    }
+    let self_test = args.iter().position(|a| a == "--self-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let start_hidden = args.iter().any(|a| a == "--minimized");
+    let dodo_on = settings.dodo;
+    let shortcut = valid_shortcut(&settings.shortcut).expect("checked above");
+    let cursor = overlay::Cursor::start();
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    if self_test.is_some() {
+        context.config_mut().identifier.push_str(".selftest"); // never hands off to a running EsyPilot
+    }
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_main(app)))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _key, e| on_shortcut(app, e.state)).build())
+        .manage(Shared {
+            settings: Mutex::new(settings),
+            problem: Mutex::new(Problem { reset, kept: kept.map(|k| k.display().to_string()) }),
+            db: Mutex::new(db),
+            cursor,
+            dodo_menu: Mutex::new(None),
+            shortcut_ok: Mutex::new(false),
+            held: Mutex::new(None),
+            presses: AtomicU64::new(0),
+            state: Mutex::new("idle"),
+            esc_twice: AtomicU32::new(0),
+            focus_before_panel: Mutex::new(0),
+        })
+        .setup(move |app| {
+            let h = app.handle().clone();
+            create_tray(&h, dodo_on)?;
+            create_dodo(&h)?;
+            match app.global_shortcut().register(shortcut) {
+                Ok(()) => *h.state::<Shared>().shortcut_ok.lock().unwrap() = true,
+                Err(e) => warn!("shortcut {} could not be registered: {e}", shortcut),
+            }
+            let k = h.clone();
+            keyhook::start(move || on_esc_twice(&k));
+            if !start_hidden {
+                open_main(&h);
+            }
+            if let Some(out) = self_test.clone() {
+                selftest::run(h, out);
+            }
+            info!("ready");
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![app_state, save_settings, cursor_demo, dodo_layout])
+        .build(context)
+        .expect("EsyPilot failed to start");
+    app.run(|_app, e| {
+        // Closing the main window keeps EsyPilot running in the tray; only Quit ends it.
+        if let tauri::RunEvent::ExitRequested { code: None, api, .. } = e {
+            api.prevent_exit();
+        }
+    });
+}
