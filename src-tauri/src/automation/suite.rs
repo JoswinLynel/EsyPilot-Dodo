@@ -2,7 +2,7 @@
 //! running app so EsyPilot's own windows can be watched while other apps are driven. Writes results and quits.
 //! Each Milestone 2 step adds its checks here.
 use super::fixture::Fixture;
-use super::{apps, uia, windows};
+use super::{apps, snapshot, uia, windows};
 use super::error::ToolError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -186,6 +186,58 @@ pub fn run(app: AppHandle, out: PathBuf) {
                 drop(hung); // still hung for about 25 s: the test stops the process it started
             }
             (a, b, m) => add!("uia_reads_a_window", Some(false), format!("{:?} {:?} main window {:?}", a.err(), b.err(), m)),
+        }
+
+        // Step 5: snapshots, element ids, finding elements again.
+        match Fixture::start(&scratch) {
+            Ok(fx) => {
+                let h = fx.hwnd.0 as isize;
+                let snap = |h: isize| uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h));
+                match snap(h) {
+                    Ok(s) => {
+                        let _ = std::fs::write(scratch.join("fixture-snapshot.json"), serde_json::to_string_pretty(&s).unwrap_or_default());
+                        let want = [("name", "edit", "value"), ("notes", "edit", "value"), ("fixed", "edit", "value"), ("apply", "button", "invoke"),
+                            ("unavailable", "button", "invoke"), ("open_dialog", "button", "invoke"), ("remember", "check box", "toggle"),
+                            ("small", "radio button", "select"), ("colour", "list", ""), ("size", "combo box", "value"), ("tree", "tree", ""),
+                            ("tabs", "tab", ""), ("risk_send", "button", "invoke"), ("risk_löschen", "button", "invoke"), ("rebuilt_button", "button", "invoke"), ("status", "text", "")];
+                        let missing: Vec<String> = want.iter().filter(|(aid, role, pat)| !s.by_automation_id(aid).is_some_and(|(n, _)| n.role == *role && (pat.is_empty() || n.patterns.contains(pat))))
+                            .map(|(aid, role, pat)| format!("{aid} ({role}, {pat}): {:?}", s.by_automation_id(aid).map(|(n, _)| (n.role, &n.patterns)))).collect();
+                        add!("snapshot_has_every_control", Some(missing.is_empty()), format!("{} kept of {} seen, truncated {}, {} ms; wrong or missing: {missing:?}", s.nodes.len(), s.seen, s.truncated, s.ms));
+                        let disabled = s.by_automation_id("unavailable").is_some_and(|(n, _)| !n.enabled);
+                        let named = s.by_automation_id("risk_löschen").map(|(n, _)| n.name.clone());
+                        let fixed = s.by_automation_id("fixed").and_then(|(n, _)| n.value.clone());
+                        add!("snapshot_reads_state_and_text", Some(disabled && named.as_deref() == Some("Löschen") && fixed.as_deref() == Some("This text cannot be changed")),
+                            format!("Unavailable disabled {disabled}; German button {named:?}; read-only box {fixed:?}"));
+                        let json = serde_json::to_string(&s).unwrap_or_default();
+                        let pw = s.by_automation_id("secret").map(|(n, _)| (n.password, n.value.clone()));
+                        add!("snapshot_never_reads_passwords", Some(!json.contains("fixture-secret") && pw == Some((true, None))), format!("password field {pw:?}; secret in the snapshot {}", json.contains("fixture-secret")));
+                        let ids_ok = s.nodes.iter().enumerate().all(|(i, n)| n.id == format!("e{}", i + 1));
+                        add!("snapshot_ids_in_order", Some(ids_ok && s.selectors.len() == s.nodes.len()), format!("{} ids e1..e{}", s.nodes.len(), s.nodes.len()));
+                        let mut times: Vec<u128> = (0..5).filter_map(|_| snap(h).ok().map(|s| s.ms)).collect();
+                        times.sort();
+                        add!("snapshot_time", Some(times.len() == 5 && times[2] < 300), format!("5 snapshots of the fixture: median {} ms, range {:?} to {:?} ms (target under 300)", times.get(2).copied().unwrap_or(0), times.first(), times.last()));
+                        // Finding again: unchanged, rebuilt (new runtime id, same automation id), removed.
+                        let again = |sel: snapshot::Selector| uia::call(std::time::Duration::from_secs(5), move |u| snapshot::find_again(u, &sel).map(|(_, by)| by));
+                        let apply = s.by_automation_id("apply").map(|(_, sel)| sel.clone());
+                        let rebuilt = s.by_automation_id("rebuilt_button").map(|(_, sel)| sel.clone());
+                        if let (Some(apply), Some(rebuilt)) = (apply, rebuilt) {
+                            let same = again(apply);
+                            fx.command("rebuild");
+                            std::thread::sleep(std::time::Duration::from_millis(600));
+                            let after_rebuild = again(rebuilt.clone());
+                            fx.command("remove");
+                            std::thread::sleep(std::time::Duration::from_millis(600));
+                            let after_remove = again(rebuilt);
+                            add!("snapshot_finds_elements_again", Some(same == Ok(snapshot::FoundBy::RuntimeId) && after_rebuild == Ok(snapshot::FoundBy::Selector)),
+                                format!("unchanged button: {same:?}; rebuilt button: {after_rebuild:?}"));
+                            add!("snapshot_stale_when_gone", Some(matches!(after_remove, Err(ToolError::Stale(_)))), format!("removed button: {after_remove:?}"));
+                        }
+                    }
+                    Err(e) => add!("snapshot_has_every_control", Some(false), format!("{e:?}")),
+                }
+                fx.close();
+            }
+            Err(e) => add!("snapshot_has_every_control", Some(false), e),
         }
 
         finish(&app, &out, checks, Vec::new());
