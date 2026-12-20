@@ -259,8 +259,12 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
             session.pause(pace); // the gate is checked throughout the pause, not only before the next character
         }
     }
-    let run = LastRun { stop: stop.unwrap_or(0), stop_at_us: session.stop_at_us(), reaction_us: session.reaction_us(), typed_after_stop: session.typed_after_stop(), seen: gate::seen().since(&seen_before), since_last_call_ms: gate::since_last_call_ms() };
-    info!("typing: {} of {} characters; stop {}; reaction {:?} us; {} after the stop; {}", typed, units.len(), run.stop, run.reaction_us, run.typed_after_stop, run.seen.describe());
+    // The program in front when typing stopped, or when it ended: its file name and whether it runs elevated.
+    let front = match session.stop_front() { 0 => unsafe { GetForegroundWindow() }.0 as isize, h => h };
+    let fi = wins::info(wins::hwnd(front));
+    let front = format!("{}{}", std::path::Path::new(&fi.image).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "unknown".into()), if fi.elevated { " (elevated)" } else { "" });
+    let run = LastRun { stop: stop.unwrap_or(0), front, stop_at_us: session.stop_at_us(), reaction_us: session.reaction_us(), typed_after_stop: session.typed_after_stop(), seen: gate::seen().since(&seen_before), since_last_call_ms: gate::since_last_call_ms() };
+    info!("typing: {} of {} characters; stop {}; in front {}; reaction {:?} us; {} after the stop; {}", typed, units.len(), run.stop, run.front, run.reaction_us, run.typed_after_stop, run.seen.describe());
     *LAST_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(run);
     drop(session);
     let counts = gate::Counts { passed: typed as u64, held: (units.len() - typed) as u64, elsewhere: 0 };
@@ -276,10 +280,12 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
 }
 
 /// What the gate saw during the last `type_text` (counts only), for the log and the tests.
-#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct LastRun {
     /// Why typing stopped (`gate` reason), 0 if it finished.
     pub stop: u8,
+    /// The program in front when it stopped or ended (file name, and "elevated" if it runs as administrator).
+    pub front: String,
     /// When the gate stopped, on `gate::now_us`'s clock (0 if it did not).
     pub stop_at_us: u64,
     /// Microseconds from the gate stopping to typing noticing it.

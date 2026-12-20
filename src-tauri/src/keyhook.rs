@@ -4,13 +4,17 @@
 //!   so nothing typed is ever recorded.
 //! - The input gate (`gate`): while EsyPilot types or clicks, any keyboard or mouse event that does not carry
 //!   EsyPilot's own tag stops it at once (D-033), and the hooks' own health is checked by a heartbeat.
+//! - Raw Input (D-034), beside the hooks: a hidden window on the same thread receives every keyboard and mouse event
+//!   from a real device, even in the background. It is not part of the hooks' chain, so another program's hook
+//!   cannot hide the person's input from it. An event from a device stops automation; EsyPilot's own events come
+//!   from no device. Hardware Esc presses reach Esc twice this way.
 use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 
@@ -82,11 +86,16 @@ pub fn start(on_stop: impl Fn() + Send + 'static) {
             // Windows silently removes a low-level hook that answers too slowly, so this thread gets the CPU first.
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
             gate::HOOK_THREAD.store(GetCurrentThreadId(), SeqCst);
+            gate::create_raw_window();
             gate::install();
-            info!("keyboard hook installed: {}", gate::INSTALLED.load(SeqCst));
+            info!("keyboard hook installed: {}; Raw Input watch: {}", gate::INSTALLED.load(SeqCst), gate::RAW_OK.load(SeqCst));
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                gate::on_thread_message(msg.message); // the hooks run on this thread's message loop
+                if msg.hwnd.0.is_null() {
+                    gate::on_thread_message(msg.message); // the hooks run on this thread's message loop
+                } else {
+                    DispatchMessageW(&msg); // Raw Input arrives at the hidden window
+                }
             }
         })
         .ok();
@@ -101,7 +110,9 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         gate::called(0);
         if injected && kb.dwExtraInfo == gate::PROBE {
             gate::beat(0);
-            return LRESULT(1); // EsyPilot's heartbeat: no app ever sees it
+            // EsyPilot's heartbeat: passed on, so Raw Input proves itself with the same event. Apps see only the release
+            // of a key that does not exist, which does nothing.
+            return CallNextHookEx(None, code, wparam, lparam);
         }
         if injected && kb.dwExtraInfo == gate::TAG {
             if !gate::key(down, kb.vkCode << 16 | kb.scanCode) {
@@ -112,12 +123,20 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         }
         if down || msg == WM_KEYUP || msg == WM_SYSKEYUP {
             SEEN.fetch_add(1, Relaxed);
-            if let Some(tx) = EVENTS.get() {
-                let _ = tx.lock().map(|t| t.send((kb.vkCode == VK_ESCAPE.0 as u32, down, kb.time)));
+            // Keys from a device reach Esc twice through Raw Input when it works (D-034), so none counts twice.
+            if injected || !gate::RAW_OK.load(SeqCst) {
+                esc_event(kb.vkCode == VK_ESCAPE.0 as u32, down, kb.time);
             }
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
+}
+
+/// One key event for Esc twice: only whether it was Esc, pressed or released, and when.
+fn esc_event(esc: bool, down: bool, time: u32) {
+    if let Some(tx) = EVENTS.get() {
+        let _ = tx.lock().map(|t| t.send((esc, down, time)));
+    }
 }
 
 unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -197,6 +216,22 @@ pub mod gate {
     const REINSTALL: u32 = 0x8000 + 1; // WM_APP + 1
     const OFF: u32 = 0x8000 + 2;
     const ON: u32 = 0x8000 + 3;
+    const RAW_OFF: u32 = 0x8000 + 4;
+    const RAW_ON: u32 = 0x8000 + 5;
+
+    /// Raw Input (D-034): the hidden window that receives it, whether it is registered and receiving for both the
+    /// keyboard and the mouse, and the test switch that keeps it off.
+    static RAW_HWND: AtomicIsize = AtomicIsize::new(0);
+    pub(super) static RAW_OK: AtomicBool = AtomicBool::new(false);
+    static RAW_BLOCKED: AtomicBool = AtomicBool::new(false);
+    /// Events from a real device seen by Raw Input, and events with no device (programs) that were not EsyPilot's.
+    static RAW: [[AtomicU64; 4]; 2] = [
+        [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+        [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+    ];
+    static RAW_BEATS: AtomicU64 = AtomicU64::new(0);
+    /// The window in front when the gate stopped.
+    static STOP_FRONT: AtomicIsize = AtomicIsize::new(0);
 
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     /// Diagnostic only: count presses that reach another window instead of holding them back (root-cause evidence).
@@ -235,6 +270,7 @@ pub mod gate {
     fn stop(why: u8) {
         if STOP.compare_exchange(0, why, SeqCst, SeqCst).is_ok() {
             STOP_AT.store(now_us(), SeqCst);
+            STOP_FRONT.store(unsafe { GetForegroundWindow() }.0 as isize, SeqCst);
             TYPED_AT_STOP.store(TYPED.load(SeqCst), SeqCst);
         }
     }
@@ -255,6 +291,136 @@ pub mod gate {
             let why = [PERSON_KEY, PERSON_CLICK, PERSON_MOVE, PERSON_WHEEL][kind];
             stop(if injected { why | FROM_PROGRAM } else { why });
         }
+    }
+
+    /// What a Raw Input event is. `device`: Windows named the device it came from (EsyPilot's own `SendInput` events and
+    /// other programs' have none). `extra`: the event's extra information, EsyPilot's tag or heartbeat on its own.
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Raw {
+        Beat,
+        Own,
+        Program,
+        Person,
+    }
+    pub fn classify_raw(device: bool, extra: u32) -> Raw {
+        match (device, extra as usize) {
+            (true, _) => Raw::Person, // a real keyboard, mouse or touchpad, whatever its extra information says
+            (false, PROBE) => Raw::Beat,
+            (false, TAG) => Raw::Own,
+            (false, _) => Raw::Program,
+        }
+    }
+
+    /// The kind of a Raw Input mouse event from its button flags: any button, then the wheel, else a move.
+    pub fn raw_mouse_kind(button_flags: u16) -> usize {
+        if button_flags & 0x03FF != 0 { CLICK } else if button_flags & 0x0C00 != 0 { WHEEL } else { MOVE }
+    }
+
+    /// On the hook thread: the hidden window Raw Input is delivered to. It is never shown.
+    pub(super) fn create_raw_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, RegisterClassW, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP};
+        let class = windows::core::w!("EsyPilotInputWatch");
+        let module = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None) }.unwrap_or_default();
+        let wc = WNDCLASSW { lpfnWndProc: Some(raw_proc), hInstance: module.into(), lpszClassName: class, ..Default::default() };
+        unsafe { RegisterClassW(&wc) };
+        let h = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, class, class, WS_POPUP, 0, 0, 0, 0, None, None, Some(module.into()), None) };
+        match h {
+            Ok(h) => RAW_HWND.store(h.0 as isize, SeqCst),
+            Err(e) => warn!("keyhook: the Raw Input window could not be created: {e}; automation will not type or click"),
+        }
+    }
+
+    unsafe extern "system" fn raw_proc(h: HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+        use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_INPUT};
+        if msg == WM_INPUT {
+            raw_input(windows::Win32::UI::Input::HRAWINPUT(lp.0 as _));
+        }
+        unsafe { DefWindowProcW(h, msg, wp, lp) } // Windows frees the input's data here
+    }
+
+    fn raw_input(h: windows::Win32::UI::Input::HRAWINPUT) {
+        use windows::Win32::UI::Input::*;
+        let mut ri = RAWINPUT::default();
+        let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+        let got = unsafe { GetRawInputData(h, RID_INPUT, Some(&mut ri as *mut _ as *mut _), &mut size, std::mem::size_of::<RAWINPUTHEADER>() as u32) };
+        if got == u32::MAX || got == 0 {
+            return;
+        }
+        let device = !ri.header.hDevice.0.is_null();
+        let (kind, extra, key) = match RID_DEVICE_INFO_TYPE(ri.header.dwType) {
+            RIM_TYPEKEYBOARD => {
+                let k = unsafe { ri.data.keyboard };
+                (KEY, k.ExtraInformation, Some((k.VKey, k.Flags & 1 == 0))) // flag 1: RI_KEY_BREAK, a release
+            }
+            RIM_TYPEMOUSE => {
+                let m = unsafe { ri.data.mouse };
+                (raw_mouse_kind(unsafe { m.Anonymous.Anonymous.usButtonFlags }), m.ulExtraInformation, None)
+            }
+            _ => return,
+        };
+        match classify_raw(device, extra) {
+            Raw::Beat => {
+                RAW_BEATS.fetch_add(1, SeqCst);
+            }
+            Raw::Own => {}
+            Raw::Program => {
+                RAW[1][kind].fetch_add(1, SeqCst); // the hooks stop for these; counted here as evidence only
+            }
+            Raw::Person => {
+                RAW[0][kind].fetch_add(1, SeqCst);
+                super::PERSON.fetch_add(1, SeqCst);
+                if ACTIVE.load(SeqCst) && !OBSERVE.load(SeqCst) {
+                    stop([PERSON_KEY, PERSON_CLICK, PERSON_MOVE, PERSON_WHEEL][kind]);
+                }
+                if let Some((vk, down)) = key {
+                    let time = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMessageTime() } as u32;
+                    super::esc_event(vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0, down, time);
+                }
+            }
+        }
+    }
+
+    /// On the hook thread: registers the hidden window for Raw Input from every keyboard and mouse, in the background
+    /// too, and confirms Windows now delivers both to it. Only one window per process can receive each, so this also
+    /// takes it back from any other part of EsyPilot that registered later.
+    fn register_raw() -> bool {
+        use windows::Win32::UI::Input::*;
+        let hwnd = HWND(RAW_HWND.load(SeqCst) as _);
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let blocked = RAW_BLOCKED.load(SeqCst);
+        let dev = |usage: u16| RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: usage,
+            dwFlags: if blocked { RIDEV_REMOVE } else { RIDEV_INPUTSINK },
+            hwndTarget: if blocked { HWND::default() } else { hwnd },
+        };
+        let size = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+        let before = registered_to(hwnd);
+        if let Err(e) = unsafe { RegisterRawInputDevices(&[dev(6), dev(2)], size) } {
+            if !blocked {
+                warn!("keyhook: Raw Input could not be registered: {e}");
+            }
+        }
+        let after = registered_to(hwnd);
+        if !blocked && before != (true, true) && after == (true, true) && GENERATION.load(SeqCst) > 0 {
+            info!("keyhook: Raw Input was registered elsewhere (keyboard {}, mouse {}) and has been taken back", !before.0, !before.1);
+        }
+        !blocked && after == (true, true)
+    }
+
+    /// Whether Windows delivers keyboard and mouse Raw Input to `hwnd`, in the background too.
+    fn registered_to(hwnd: HWND) -> (bool, bool) {
+        use windows::Win32::UI::Input::*;
+        let mut list = [RAWINPUTDEVICE::default(); 16];
+        let mut n = list.len() as u32;
+        let got = unsafe { GetRegisteredRawInputDevices(Some(list.as_mut_ptr()), &mut n, std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
+        if got == u32::MAX {
+            return (false, false);
+        }
+        let has = |usage: u16| list[..got as usize].iter().any(|d| d.usUsagePage == 1 && d.usUsage == usage && d.hwndTarget == hwnd && d.dwFlags.0 & RIDEV_INPUTSINK.0 != 0);
+        (has(6), has(2))
     }
 
     /// On the hook thread: removes both hooks and installs them again (unless a test has turned them off).
@@ -281,6 +447,7 @@ pub mod gate {
             HOOKS[1].store(ms.as_ref().map(|h| h.0 as isize).unwrap_or(0), SeqCst);
             INSTALLED.store(kb.is_ok() && ms.is_ok(), SeqCst);
         }
+        RAW_OK.store(register_raw(), SeqCst);
         GENERATION.fetch_add(1, SeqCst);
     }
 
@@ -293,6 +460,14 @@ pub mod gate {
             }
             ON => {
                 BLOCKED.store(false, SeqCst);
+                install();
+            }
+            RAW_OFF => {
+                RAW_BLOCKED.store(true, SeqCst);
+                install();
+            }
+            RAW_ON => {
+                RAW_BLOCKED.store(false, SeqCst);
                 install();
             }
             _ => {}
@@ -322,6 +497,11 @@ pub mod gate {
         ask_hook_thread(if off { OFF } else { ON })
     }
 
+    /// Test only: unregisters Raw Input for real and keeps it off (`off`), or registers it again.
+    pub fn raw_off_for_test(off: bool) -> bool {
+        ask_hook_thread(if off { RAW_OFF } else { RAW_ON })
+    }
+
     /// Sends one heartbeat pair; true if Windows took both events.
     fn send_beat() -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -335,15 +515,25 @@ pub mod gate {
         n == 3
     }
 
-    /// Sends a heartbeat and waits up to `within` for both hooks to answer it.
+    fn beat_counts() -> [u64; 3] {
+        [BEATS[0].load(SeqCst), BEATS[1].load(SeqCst), RAW_BEATS.load(SeqCst)]
+    }
+
+    /// True once every watcher has answered since `before`: the keyboard hook, the mouse hook and Raw Input.
+    fn answered(before: [u64; 3]) -> bool {
+        let now = beat_counts();
+        (0..3).all(|i| now[i] > before[i])
+    }
+
+    /// Sends a heartbeat and waits up to `within` for both hooks and Raw Input to answer it.
     pub fn heartbeat(within: Duration) -> bool {
-        let before = [BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)];
+        let before = beat_counts();
         if !send_beat() {
             return false;
         }
         let end = Instant::now() + within;
         loop {
-            if BEATS[0].load(SeqCst) > before[0] && BEATS[1].load(SeqCst) > before[1] {
+            if answered(before) {
                 return true;
             }
             if Instant::now() >= end {
@@ -406,7 +596,7 @@ pub mod gate {
     pub struct Session {
         _one: std::sync::MutexGuard<'static, ()>,
         next_beat: std::cell::Cell<Instant>,
-        beat_sent: std::cell::Cell<[u64; 2]>,
+        beat_sent: std::cell::Cell<[u64; 3]>,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -427,24 +617,42 @@ pub mod gate {
         pub hardware: [u64; 4],
         /// Not EsyPilot's, marked as sent by a program.
         pub program: [u64; 4],
-        /// Heartbeat events answered by the keyboard and the mouse hook (one key event and two mouse events a beat).
-        pub beats: [u64; 2],
+        /// Raw Input from a real device (D-034), by the same kinds.
+        pub raw_device: [u64; 4],
+        /// Raw Input with no device that was not EsyPilot's (other programs).
+        pub raw_program: [u64; 4],
+        /// Heartbeat events answered: keyboard hook, mouse hook (two mouse events a beat), Raw Input.
+        pub beats: [u64; 3],
     }
 
     impl Seen {
         pub fn since(&self, before: &Seen) -> Seen {
             let d = |a: [u64; 4], b: [u64; 4]| [0, 1, 2, 3].map(|i| a[i] - b[i]);
-            Seen { hardware: d(self.hardware, before.hardware), program: d(self.program, before.program), beats: [self.beats[0] - before.beats[0], self.beats[1] - before.beats[1]] }
+            Seen {
+                hardware: d(self.hardware, before.hardware),
+                program: d(self.program, before.program),
+                raw_device: d(self.raw_device, before.raw_device),
+                raw_program: d(self.raw_program, before.raw_program),
+                beats: [0, 1, 2].map(|i| self.beats[i] - before.beats[i]),
+            }
         }
         pub fn describe(&self) -> String {
             let k = |a: [u64; 4]| format!("{} key events, {} button events, {} pointer moves, {} wheel turns", a[0], a[1], a[2], a[3]);
-            format!("hardware input: {}; input from programs: {}; heartbeats answered: keyboard {}, mouse {}", k(self.hardware), k(self.program), self.beats[0], self.beats[1])
+            format!(
+                "hooks, hardware input: {}; hooks, input from programs: {}; Raw Input from devices: {}; Raw Input from programs: {}; heartbeats answered: keyboard hook {}, mouse hook {}, Raw Input {}",
+                k(self.hardware), k(self.program), k(self.raw_device), k(self.raw_program), self.beats[0], self.beats[1], self.beats[2]
+            )
         }
     }
 
     pub fn seen() -> Seen {
         let r = |a: &[AtomicU64; 4]| [0, 1, 2, 3].map(|i| a[i].load(SeqCst));
-        Seen { hardware: r(&OTHER[0]), program: r(&OTHER[1]), beats: [BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)] }
+        Seen { hardware: r(&OTHER[0]), program: r(&OTHER[1]), raw_device: r(&RAW[0]), raw_program: r(&RAW[1]), beats: beat_counts() }
+    }
+
+    /// Whether the Raw Input watch is registered and delivered to EsyPilot's hidden window.
+    pub fn raw_ready() -> bool {
+        RAW_OK.load(SeqCst)
     }
 
     /// Characters the open session has delivered so far.
@@ -466,14 +674,18 @@ pub mod gate {
         if !ask_hook_thread(REINSTALL) || !INSTALLED.load(SeqCst) {
             return Err("EsyPilot could not install its keyboard and mouse watch");
         }
+        if !RAW_OK.load(SeqCst) {
+            return Err("EsyPilot could not start its Raw Input watch on keyboard and mouse input");
+        }
         if !heartbeat(HEARTBEAT) {
             let b = seen().beats;
-            warn!("heartbeat not answered: keyboard {} and mouse {} beats so far, sent {}", b[0], b[1], SENT.load(SeqCst));
+            warn!("heartbeat not answered: keyboard hook {}, mouse hook {}, Raw Input {} beats so far, sent {}", b[0], b[1], b[2], SENT.load(SeqCst));
             return Err("EsyPilot could not confirm that it sees keyboard and mouse input");
         }
         TARGET.store(target.0 as isize, SeqCst);
         THREAD.store(thread, SeqCst);
         FOCUS.store(if focus { focus_of(thread) } else { 0 }, SeqCst);
+        STOP_FRONT.store(0, SeqCst);
         for c in [&PASSED, &HELD, &ELSEWHERE, &TYPED, &TYPED_AT_STOP, &STOP_AT, &SEEN_AT] {
             c.store(0, SeqCst);
         }
@@ -481,7 +693,7 @@ pub mod gate {
         OBSERVE.store(observe, SeqCst);
         ACTIVE.store(true, SeqCst);
         // The first beat of the session goes out now; the first check, `HEARTBEAT` later, needs its answer.
-        let beats = [BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)];
+        let beats = beat_counts();
         if !send_beat() {
             ACTIVE.store(false, SeqCst);
             return Err("EsyPilot could not confirm that it sees keyboard and mouse input");
@@ -491,14 +703,13 @@ pub mod gate {
 
     impl Session {
         /// Why the gate stopped this session, 0 if it has not. Also runs the heartbeat: every `HEARTBEAT`, the beat sent
-        /// at the last check must have been answered by both hooks, or the session stops with `WATCH_LOST`.
+        /// at the last check must have been answered by both hooks and by Raw Input, or the session stops with `WATCH_LOST`.
         pub fn stopped(&self) -> u8 {
             if STOP.load(SeqCst) == 0 && Instant::now() >= self.next_beat.get() {
-                let sent = self.beat_sent.get();
-                if BEATS[0].load(SeqCst) <= sent[0] || BEATS[1].load(SeqCst) <= sent[1] {
+                if !answered(self.beat_sent.get()) {
                     stop(WATCH_LOST);
                 } else {
-                    self.beat_sent.set([BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)]);
+                    self.beat_sent.set(beat_counts());
                     if !send_beat() {
                         stop(WATCH_LOST);
                     }
@@ -514,6 +725,10 @@ pub mod gate {
         /// The sender reports each character it has delivered, so a stop knows how many came after it.
         pub fn typed(&self, n: u64) {
             TYPED.store(n, SeqCst);
+        }
+        /// The window that was in front when the gate stopped (0 if it has not).
+        pub fn stop_front(&self) -> isize {
+            STOP_FRONT.load(SeqCst)
         }
         /// When the gate stopped, on the `now_us` clock (0 if it has not).
         pub fn stop_at_us(&self) -> u64 {
@@ -616,6 +831,24 @@ mod tests {
         assert!(!gate::key(false, 66 << 16));
         gate::other(gate::KEY, false); // the person typing with no session open changes nothing
         assert!(!gate::key(true, 66 << 16));
+    }
+
+    #[test]
+    fn raw_input_from_a_device_is_always_the_person() {
+        use gate::{classify_raw, raw_mouse_kind, Raw};
+        assert_eq!(classify_raw(true, 0), Raw::Person);
+        assert_eq!(classify_raw(true, gate::TAG as u32), Raw::Person, "a device cannot pass for EsyPilot");
+        assert_eq!(classify_raw(true, gate::PROBE as u32), Raw::Person, "nor for its heartbeat");
+        assert_eq!(classify_raw(true, 0xFF51_5700), Raw::Person, "pen and touch signature");
+        assert_eq!(classify_raw(false, gate::PROBE as u32), Raw::Beat);
+        assert_eq!(classify_raw(false, gate::TAG as u32), Raw::Own);
+        assert_eq!(classify_raw(false, 0), Raw::Program);
+        assert_eq!(raw_mouse_kind(0x0001), gate::CLICK, "left button down");
+        assert_eq!(raw_mouse_kind(0x0200), gate::CLICK, "fifth button up");
+        assert_eq!(raw_mouse_kind(0x0400), gate::WHEEL);
+        assert_eq!(raw_mouse_kind(0x0800), gate::WHEEL, "horizontal wheel");
+        assert_eq!(raw_mouse_kind(0x0401), gate::CLICK, "a button wins over the wheel");
+        assert_eq!(raw_mouse_kind(0), gate::MOVE);
     }
 
     #[test]

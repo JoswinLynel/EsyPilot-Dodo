@@ -461,7 +461,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                             Box::new(move || std::process::Command::new(std::env::current_exe().unwrap_or_default()).args(["--send-input", kind, &ah.to_string()])
                                 .status().is_ok_and(|st| st.code() == Some(0)))
                         };
-                        let last_run = || input::LAST_RUN.lock().map(|r| *r).unwrap_or(None);
+                        let last_run = || input::LAST_RUN.lock().map(|r| r.clone()).unwrap_or(None);
                         // The pointer rests on the test window's status line (a label) for the click, and is put back after.
                         let mut pointer_was = ::windows::Win32::Foundation::POINT::default();
                         let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pointer_was) };
@@ -481,55 +481,63 @@ pub fn run(app: AppHandle, out: PathBuf) {
                                 let run = last_run();
                                 let field = read(&a_notes);
                                 let exact = field == digits[..(c.passed as usize).min(digits.len())];
-                                let after = run.map(|x| x.typed_after_stop);
+                                let after = run.as_ref().map(|x| x.typed_after_stop);
                                 let ok = sent && matches!(r, Err(ToolError::PersonActed(ref m)) if m.contains(words)) && exact && after.is_some_and(|n| n <= 1) && (c.passed as usize) < digits.len();
                                 good += ok as u32;
                                 if !ok || k == 1 {
                                     lines.push(format!("trial {k}: helper sent {sent}; {} of {} typed, {after:?} after the stop, reaction {:?} us, field exact {exact}; {}; result {r:?}",
-                                        c.passed, digits.len(), run.and_then(|x| x.reaction_us), run.map(|x| x.seen.describe()).unwrap_or_default()));
+                                        c.passed, digits.len(), run.as_ref().and_then(|x| x.reaction_us), run.as_ref().map(|x| x.seen.describe()).unwrap_or_default()));
                                 }
                             }
                             add!(name, Some(good == 3), format!("{good} of 3 trials stopped by the helper's {kind} with at most 1 character after it; {}", lines.join("; ")));
                         }
                         let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::SetCursorPos(pointer_was.x, pointer_was.y) };
-                        // Watcher failure: the hooks are really removed (as Windows does with a hook that answers too
-                        // slowly). Mid-typing, the heartbeat must catch it and stop within two beats; before typing, nothing
-                        // may be typed at all.
-                        let removed_at = std::sync::Arc::new(std::sync::Mutex::new((0u64, 0u64)));
-                        let (mut wgood, mut wlines) = (0, Vec::new());
-                        for k in 1..=3 {
-                            clear(&a_notes);
-                            let at = removed_at.clone();
-                            let h = when_typing(a_notes.clone(), Box::new(move || {
-                                let ok = crate::keyhook::gate::hooks_off_for_test(true);
-                                *at.lock().unwrap() = (crate::keyhook::gate::now_us(), crate::keyhook::gate::typed_so_far());
-                                ok
-                            }));
-                            let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2));
-                            let off = h.join().unwrap_or(false);
-                            let restored = crate::keyhook::gate::hooks_off_for_test(false);
-                            let (t_off, typed_off) = *removed_at.lock().unwrap();
-                            let run = last_run();
-                            let ms = run.map(|x| x.stop_at_us.saturating_sub(t_off) as f64 / 1000.0);
-                            let field = read(&a_notes);
-                            let exact = field == digits[..(c.passed as usize).min(digits.len())];
-                            let limit = 2.0 * crate::keyhook::gate::HEARTBEAT.as_millis() as f64 + 20.0;
-                            let ok = off && restored && matches!(r, Err(ToolError::CannotWatch(_))) && exact && ms.is_some_and(|m| m <= limit);
-                            wgood += ok as u32;
-                            if !ok || k == 1 {
-                                wlines.push(format!("trial {k}: hooks removed {off}, restored {restored}; stopped {ms:?} ms after the removal (limit {limit} ms), {} characters typed after it; field exact {exact}; result {r:?}",
-                                    c.passed.saturating_sub(typed_off)));
+                        // Watcher failure: each watch is really switched off, the hooks (as Windows does with a hook that
+                        // answers too slowly) and Raw Input (as when another part of the process takes it over).
+                        // Mid-typing, the heartbeat must catch it and stop within two beats; before typing, nothing may be
+                        // typed at all.
+                        let switches: [(&str, &str, &str, fn(bool) -> bool); 2] = [
+                            ("watch_lost_stops_typing", "watch_missing_refuses_typing", "hooks", crate::keyhook::gate::hooks_off_for_test),
+                            ("watch_raw_lost_stops_typing", "watch_raw_missing_refuses_typing", "Raw Input", crate::keyhook::gate::raw_off_for_test),
+                        ];
+                        for (lost_name, missing_name, what, switch) in switches {
+                            let removed_at = std::sync::Arc::new(std::sync::Mutex::new((0u64, 0u64)));
+                            let (mut wgood, mut wlines) = (0, Vec::new());
+                            for k in 1..=3 {
+                                clear(&a_notes);
+                                let at = removed_at.clone();
+                                let h = when_typing(a_notes.clone(), Box::new(move || {
+                                    let ok = switch(true);
+                                    *at.lock().unwrap() = (crate::keyhook::gate::now_us(), crate::keyhook::gate::typed_so_far());
+                                    ok
+                                }));
+                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2));
+                                let off = h.join().unwrap_or(false);
+                                let restored = switch(false);
+                                let (t_off, typed_off) = *removed_at.lock().unwrap();
+                                let run = last_run();
+                                let ms = run.as_ref().map(|x| x.stop_at_us.saturating_sub(t_off) as f64 / 1000.0);
+                                let field = read(&a_notes);
+                                let exact = field == digits[..(c.passed as usize).min(digits.len())];
+                                let limit = 2.0 * crate::keyhook::gate::HEARTBEAT.as_millis() as f64 + 20.0;
+                                let ok = off && restored && matches!(r, Err(ToolError::CannotWatch(_))) && exact && ms.is_some_and(|m| m <= limit);
+                                wgood += ok as u32;
+                                if !ok || k == 1 {
+                                    wlines.push(format!("trial {k}: {what} off {off}, back {restored}; stopped {ms:?} ms after (limit {limit} ms), {} characters typed after it; field exact {exact}; result {}",
+                                        c.passed.saturating_sub(typed_off), match &r { Ok(_) => "typed to the end".to_string(), Err(e) => format!("{e:?}") }));
+                                }
                             }
+                            add!(lost_name, Some(wgood == 3), format!("{wgood} of 3 trials; {}", wlines.join("; ")));
+                            clear(&a_notes);
+                            let off = switch(true);
+                            let refused = input::type_text(&permits, &a_notes, "abc");
+                            let restored = switch(false);
+                            let field = read(&a_notes);
+                            let again = input::type_text(&permits, &a_notes, "ok");
+                            add!(missing_name, Some(off && restored && matches!(refused, Err(ToolError::CannotWatch(_))) && field.is_empty() && again.as_ref().is_ok_and(|d| d.verified)),
+                                format!("{what} off {off}: {refused:?}; the field held {field:?}; {what} back {restored}, then typing: {again:?}"));
                         }
-                        add!("watch_lost_stops_typing", Some(wgood == 3), format!("{wgood} of 3 trials; {}", wlines.join("; ")));
-                        clear(&a_notes);
-                        let off = crate::keyhook::gate::hooks_off_for_test(true);
-                        let refused = input::type_text(&permits, &a_notes, "abc");
-                        let restored = crate::keyhook::gate::hooks_off_for_test(false);
-                        let field = read(&a_notes);
-                        let again = input::type_text(&permits, &a_notes, "ok");
-                        add!("watch_missing_refuses_typing", Some(off && restored && matches!(refused, Err(ToolError::CannotWatch(_))) && field.is_empty() && again.as_ref().is_ok_and(|d| d.verified)),
-                            format!("hooks removed {off}: {refused:?}; the field held {field:?}; hooks back {restored}, then typing: {again:?}"));
+                        add!("watch_raw_input_registered", Some(crate::keyhook::gate::raw_ready()), format!("Raw Input delivered to EsyPilot's watch window for keyboard and mouse: {}", crate::keyhook::gate::raw_ready()));
                         let before = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         let c = input::click(&permits, &sel(&sa, "apply"));
                         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -665,6 +673,13 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                 match uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)) {
                     Ok(s) => {
                         let notes = s.by_automation_id("notes").map(|(_, x)| x.clone()).expect("fixture notes field");
+                        // What could change how Windows delivers input: EsyPilot's own privilege level, the test window's, and power.
+                        let own = super::windows::process_info(std::process::id()).1;
+                        let fixture = super::windows::process_info(super::windows::pid_of(fx.hwnd)).1;
+                        let mut power = ::windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
+                        let _ = unsafe { ::windows::Win32::System::Power::GetSystemPowerStatus(&mut power) };
+                        checks.push(Check { name: "environment", pass: None, detail: format!("EsyPilot elevated {own}; test window elevated {fixture}; on mains power {}; Raw Input watch registered {}",
+                            match power.ACLineStatus { 1 => "yes", 0 => "no", _ => "unknown" }, crate::keyhook::gate::raw_ready()) });
                         // Calibration 1: EsyPilot's own window in front.
                         let before = gate::seen();
                         let go = ask("Calibration 1 of 2: nothing is typed.\n\nWhile this box is open, press the Shift key once. Then click OK with the mouse.");
@@ -675,7 +690,9 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                             apps::focus_window(fx.hwnd);
                             let before = gate::seen();
                             std::thread::sleep(std::time::Duration::from_secs(8));
-                            checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: format!("{}; ms since each hook was last called (keyboard, mouse): {:?}", gate::seen().since(&before).describe(), gate::since_last_call_ms()) });
+                            let fi = super::windows::info(super::windows::hwnd(unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize));
+                            checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: format!("{}; ms since each hook was last called (keyboard, mouse): {:?}; in front at the end: {} (elevated {})",
+                                gate::seen().since(&before).describe(), gate::since_last_call_ms(), std::path::Path::new(&fi.image).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(), fi.elevated) });
                         } else {
                             checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: "cancelled".into() });
                         }
@@ -697,16 +714,17 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                                 let t = Instant::now();
                                 let (r, c) = input::type_text_with(&permits, &notes, &digits, false, std::time::Duration::from_millis(60));
                                 let secs = t.elapsed().as_secs_f32();
-                                let run = input::LAST_RUN.lock().map(|x| *x).unwrap_or(None);
+                                let run = input::LAST_RUN.lock().map(|x| x.clone()).unwrap_or(None);
                                 let field = tools::act(&permits, &notes, tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                                 let exact = field == digits[..(c.passed as usize).min(digits.len())];
-                                let why = run.map(|x| x.stop).unwrap_or(0);
+                                let why = run.as_ref().map(|x| x.stop).unwrap_or(0);
                                 let right = why & !gate::FROM_PROGRAM == *want; // the person's device may reach Windows through a program (recorded)
-                                let after = run.map(|x| x.typed_after_stop).unwrap_or(u64::MAX);
+                                let after = run.as_ref().map(|x| x.typed_after_stop).unwrap_or(u64::MAX);
                                 let ok = right && exact && after <= 1 && (c.passed as usize) < digits.len() && matches!(r, Err(ToolError::PersonActed(_)));
-                                attempts.push(format!("stopped by: {}; after {secs:.1} s with {} of {} characters typed, {after} after the stop; the field holds exactly those: {exact}; typing noticed it {:.1} ms after it; {}; result {r:?}",
-                                    gate::person_words(why).unwrap_or("not by the person"), c.passed, digits.len(), run.and_then(|x| x.reaction_us).unwrap_or(0) as f64 / 1000.0,
-                                    run.map(|x| x.seen.describe()).unwrap_or_default()));
+                                let outcome = match &r { Ok(_) => "typed to the end".to_string(), Err(e) => format!("{e:?}") };
+                                attempts.push(format!("stopped by: {}; after {secs:.1} s with {} of {} characters typed, {after} after the stop; the field holds exactly those: {exact}; typing noticed it {:.1} ms after it; in front: {}; {}; result: {outcome}",
+                                    gate::person_words(why).unwrap_or("not by the person"), c.passed, digits.len(), run.as_ref().and_then(|x| x.reaction_us).unwrap_or(0) as f64 / 1000.0,
+                                    run.as_ref().map(|x| x.front.as_str()).unwrap_or("unknown"), run.as_ref().map(|x| x.seen.describe()).unwrap_or_default()));
                                 if ok {
                                     passed = Some(attempt);
                                     break;
