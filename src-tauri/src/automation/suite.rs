@@ -42,6 +42,22 @@ pub fn run(app: AppHandle, out: PathBuf) {
             Err(e) => add!("fixture_starts", Some(false), e),
         }
 
+        // Step 11: what UI Automation adds to EsyPilot's own memory at idle (target: no more than 15 MB private working
+        // set). The fixture is started first, so only the first snapshot (UIA client, worker pool, cache) is measured.
+        match Fixture::start(&scratch) {
+            Ok(fx) => {
+                let settle = |secs: u64| { std::thread::sleep(std::time::Duration::from_secs(secs)); median_mb((0..5).map(|_| { std::thread::sleep(std::time::Duration::from_millis(500)); own_private_ws() }).collect()) };
+                let before = settle(6);
+                let h = fx.hwnd.0 as isize;
+                let snap = uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)).map(|s| s.nodes.len());
+                let after = settle(5);
+                add!("uia_memory_at_idle", Some(snap.is_ok() && after - before <= 15.0),
+                    format!("EsyPilot's own private working set {before:.1} MB before UI Automation, {after:.1} MB after one snapshot ({snap:?} elements) and 5 s idle: +{:.1} MB (target 15)", after - before));
+                fx.close();
+            }
+            Err(e) => add!("uia_memory_at_idle", Some(false), e),
+        }
+
         // Step 2: window enumeration.
         match Fixture::start(&scratch) {
             Ok(fx) => {
@@ -604,4 +620,17 @@ fn real_apps(scratch: &std::path::Path, checks: &mut Vec<Check>) {
     let after = apps::running("excel.exe");
     add("real_excel_quit_only_its_instance", Some(closed && ended && others.iter().all(|p| after.contains(p))),
         format!("window closed: {closed}; process ended by itself: {ended}{}; Excel processes running before (left alone): {}", if forced { " (ended by the test, its own process only)" } else { "" }, others.len()));
+}
+
+/// This process's private working set in bytes.
+fn own_private_ws() -> usize {
+    use ::windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2};
+    let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
+    let ok = unsafe { GetProcessMemoryInfo(::windows::Win32::System::Threading::GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
+    if ok.is_ok() { c.PrivateWorkingSetSize } else { 0 }
+}
+
+fn median_mb(mut v: Vec<usize>) -> f64 {
+    v.sort();
+    v.get(v.len() / 2).copied().unwrap_or(0) as f64 / 1_048_576.0
 }
