@@ -2,7 +2,7 @@
 # which they start themselves and find by process id, never by title, and close themselves.
 # When the window is shown it writes {"pid":..,"hwnd":..} to $Ready, so the test knows which window is its own.
 # Built from EsyType's bench/e2e/target-window.ps1: WinForms through PowerShell, so no SDK is needed.
-# $Command: a file the test may write one word into, so it can change the window without input: hang, remove, rebuild.
+# $Command: a file the test may write one word into, so it can change the window without input: hang, remove, rebuild, focusnotes.
 param([Parameter(Mandatory)] [string] $Ready, [string] $Command = "$Ready.cmd", [string] $Title = "esypilot-fixture-$PID")
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -93,6 +93,7 @@ $poll.Add_Tick({
   if ($what -eq 'hang') { [System.Threading.Thread]::Sleep(30000); $status.Text = 'Awake' }
   elseif ($what -eq 'remove') { $box.Controls.Clear(); $status.Text = 'Removed' }
   elseif ($what -eq 'rebuild') { Rebuild; $status.Text = "Rebuilt $script:generation" }
+  elseif ($what -eq 'focusnotes') { [void]$notes.Focus() }
 })
 $poll.Start()
 $f.Add_Shown({ [IO.File]::WriteAllText($Ready, (@{ pid = $PID; hwnd = $f.Handle.ToInt64() } | ConvertTo-Json -Compress)) })

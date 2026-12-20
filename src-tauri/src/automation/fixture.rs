@@ -14,7 +14,8 @@ pub struct Fixture {
     child: Child,
     pub pid: u32,
     pub hwnd: HWND,
-    cmd: PathBuf,
+    /// The file the test writes a command word into (see fixture.ps1).
+    pub cmd: PathBuf,
 }
 
 fn script() -> PathBuf {
@@ -36,8 +37,8 @@ impl Fixture {
         let mut fx = Fixture { pid: child.id(), child, hwnd: HWND::default(), cmd: ready.with_extension("cmd") };
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
-            if let Ok(text) = std::fs::read_to_string(&ready) {
-                let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("fixture ready file unreadable: {e}"))?;
+            // The file can be seen while it is still empty or half written: read again until it parses.
+            if let Some(v) = std::fs::read_to_string(&ready).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok()) {
                 let (pid, hwnd) = (v["pid"].as_u64().unwrap_or(0) as u32, v["hwnd"].as_i64().unwrap_or(0));
                 let _ = std::fs::remove_file(&ready);
                 if pid != fx.pid {

@@ -405,13 +405,14 @@ fn main() {
     }
     let self_test = args.iter().position(|a| a == "--self-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let automation_test = args.iter().position(|a| a == "--automation-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let interrupt_test = args.iter().position(|a| a == "--interrupt-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
     let shortcut = valid_shortcut(&settings.shortcut).expect("checked above");
     let cursor = overlay::Cursor::start();
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
-    if self_test.is_some() || automation_test.is_some() {
+    if self_test.is_some() || automation_test.is_some() || interrupt_test.is_some() {
         context.config_mut().identifier.push_str(".selftest"); // never hands off to a running EsyPilot
     }
     let app = tauri::Builder::default()
@@ -449,6 +450,8 @@ fn main() {
                 selftest::run(h, out);
             } else if let Some(out) = automation_test.clone() {
                 automation::suite::run(h, out);
+            } else if let Some(out) = interrupt_test.clone() {
+                automation::suite::interrupt(h, out);
             }
             info!("ready");
             Ok(())

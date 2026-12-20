@@ -352,32 +352,91 @@ pub fn run(app: AppHandle, out: PathBuf) {
                         let pw = input::type_text(&permits, &sel(&sa, "secret"), "x");
                         let enter = input::press_keys(&permits, &sel(&sa, "risk_send"), "Enter");
                         add!("keys_refuse_password_and_enter_on_send", Some(matches!(pw, Err(ToolError::PasswordField(_))) && matches!(enter, Err(ToolError::Denied(_)))), format!("password: {pw:?}; Enter on Send: {enter:?}"));
-                        // The guard: while typing into the first fixture, the test brings the second one forward.
-                        let long: String = "abcdefghij".repeat(200);
-                        let bh = b.hwnd.0 as isize;
-                        let notes_a = sel(&sa, "notes");
-                        let switcher = std::thread::spawn(move || {
-                            // Switch only once typing has really begun, so the guard is tested mid-text.
+                        // The input gate (Milestone 2 review): the test changes the foreground window, or the focus inside the
+                        // target, while typing, and checks that nothing reaches anywhere but the target.
+                        let read = |x: &snapshot::Selector| tools::act(&permits, x, tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
+                        let clear = |x: &snapshot::Selector| { let _ = tools::act(&permits, x, tools::Action::SetText(String::new()), None); };
+                        let digits: String = "0123456789".repeat(200);
+                        // Runs `then` once at least 20 characters have arrived in `x`, so the change lands mid-text.
+                        let when_typing = |x: snapshot::Selector, then: Box<dyn FnOnce() -> bool + Send>| std::thread::spawn(move || {
                             let until = Instant::now() + std::time::Duration::from_secs(8);
                             while Instant::now() < until {
-                                let n = notes_a.clone();
-                                let typed = uia::call(std::time::Duration::from_secs(2), move |u| unsafe { snapshot::find_again(u, &n).map(|(e, _)| tools::text_of(&e)) }).unwrap_or_default();
-                                if typed.contains("abcdefghij") {
-                                    return apps::focus_window(windows::hwnd(bh));
+                                let t = x.clone();
+                                let typed = uia::call(std::time::Duration::from_secs(2), move |u| unsafe { snapshot::find_again(u, &t).map(|(e, _)| tools::text_of(&e)) }).unwrap_or_default();
+                                if typed.len() >= 20 {
+                                    return then();
                                 }
-                                std::thread::sleep(std::time::Duration::from_millis(10));
+                                std::thread::sleep(std::time::Duration::from_millis(5));
                             }
                             false
                         });
-                        let t5 = input::type_text(&permits, &sel(&sa, "notes"), &long);
-                        let switched = switcher.join().unwrap_or(false);
-                        let in_b: Vec<String> = ["name", "notes"].iter().map(|aid| tools::act(&permits, &sel(&sb, aid), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default()).collect();
-                        if switched {
-                            add!("keys_stop_when_window_changes", Some(matches!(t5, Err(ToolError::ForegroundChanged(ref m)) if !m.contains("after 0 ")) && in_b.iter().map(|t| t.encode_utf16().count()).sum::<usize>() <= input::CHUNK),
-                                format!("{t5:?}; text that reached the other window (at most one chunk of {} allowed): {in_b:?}", input::CHUNK));
-                        } else {
-                            add!("keys_stop_when_window_changes", None, format!("the test could not bring its second window forward; typing gave {t5:?}"));
+                        let bh = b.hwnd.0 as isize;
+                        let (a_notes, a_name, b_name, b_notes) = (sel(&sa, "notes"), sel(&sa, "name"), sel(&sb, "name"), sel(&sb, "notes"));
+                        // One trial: while typing into the first fixture's notes, the second fixture is brought forward.
+                        let switch_trial = |observe: bool| {
+                            for x in [&a_notes, &b_name, &b_notes] { clear(x); }
+                            let switcher = when_typing(a_notes.clone(), Box::new(move || apps::focus_window(windows::hwnd(bh))));
+                            let (r, c) = input::type_text_with(&permits, &a_notes, &digits, observe, std::time::Duration::from_millis(2));
+                            let switched = switcher.join().unwrap_or(false);
+                            let (in_a, in_b) = (read(&a_notes), read(&b_name) + &read(&b_notes));
+                            (switched, r, c, in_a, in_b)
+                        };
+                        // Root cause, shown: with the gate only counting, keys sent while the first window was in front
+                        // are still delivered to the second one. Up to five trials, until it happens.
+                        let mut cause = String::from("not reproduced in 5 trials");
+                        for k in 1..=5 {
+                            let (switched, _, c, _, in_b) = switch_trial(true);
+                            if switched && (c.elsewhere > 0 || !in_b.is_empty()) {
+                                cause = format!("trial {k}: {} key presses were delivered after the second window came forward; {} characters reached it", c.elsewhere, in_b.chars().count());
+                                break;
+                            }
                         }
+                        add!("diag_leak_without_gate", None, format!("gate counting only, not holding back: {cause}"));
+                        // With the gate: ten trials, and not one character may reach the second window.
+                        let (mut good, mut held, mut stopped_mid, mut lines) = (0, 0u64, 0, Vec::new());
+                        for k in 1..=10 {
+                            let (switched, r, c, in_a, in_b) = switch_trial(false);
+                            let exact = in_a == digits[..(c.passed as usize).min(digits.len())];
+                            let ok = switched && matches!(r, Err(ToolError::ForegroundChanged(ref m)) if m.contains("came to the front") || m.contains("switching windows")) && in_b.is_empty() && exact && c.elsewhere == 0;
+                            good += ok as u32;
+                            held += c.held;
+                            stopped_mid += (c.held > 0) as u32;
+                            if !ok || k == 1 {
+                                lines.push(format!("trial {k}: switched {switched}, {} delivered, {} held back, target text exact {exact}, other window got {:?}, result {r:?}", c.passed, c.held, in_b));
+                            }
+                        }
+                        add!("keys_no_leak_when_window_changes", Some(good == 10),
+                            format!("{good} of 10 trials clean (other window got 0 characters, the target exactly what was delivered); typing stopped part-way in {stopped_mid} trials ({held} characters not sent); {}", lines.join("; ")));
+                        // The focus moves to another field of the same window while typing: typing stops there too.
+                        let (mut fgood, mut flines) = (0, Vec::new());
+                        for k in 1..=3 {
+                            for x in [&a_name, &a_notes] { clear(x); }
+                            // Another field of the same window takes the focus mid-text, set through UI Automation (the
+                            // fixture's own timer cannot fire while it is busy with typing).
+                            let to = a_notes.clone();
+                            let mover = when_typing(a_name.clone(), Box::new(move || uia::call(std::time::Duration::from_secs(2), move |u| unsafe { snapshot::find_again(u, &to).map(|(e, _)| e.SetFocus().is_ok()) }).unwrap_or(false)));
+                            let (r, c) = input::type_text_with(&permits, &a_name, &digits, false, std::time::Duration::from_millis(2));
+                            let moved = mover.join().unwrap_or(false);
+                            let (in_name, in_notes) = (read(&a_name), read(&a_notes));
+                            let ok = moved && matches!(r, Err(ToolError::ForegroundChanged(ref m)) if m.contains("focus moved")) && in_notes.is_empty() && in_name == digits[..(c.passed as usize).min(digits.len())];
+                            fgood += ok as u32;
+                            if !ok || k == 1 {
+                                let other = ::windows::Win32::Foundation::HWND(input::LAST_OTHER_FG.load(Ordering::Relaxed) as _);
+                                let mut opid = 0u32;
+                                let mut cls = [0u16; 64];
+                                let cn = unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetClassNameW(other, &mut cls) } as usize;
+                                unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(other, Some(&mut opid)) };
+                                if !other.0.is_null() { flines.push(format!("trial {k}: the window in front at the stop was {} (class {}, pid {opid}, owner {:?})", if other == b.hwnd { "the second fixture" } else if other == a.hwnd { "the target" } else { "another" }, String::from_utf16_lossy(&cls[..cn]), unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetWindow(other, ::windows::Win32::UI::WindowsAndMessaging::GW_OWNER) }.ok().map(|o| o == a.hwnd))); }
+                                let fg = unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+                                let mut t = [0u16; 128];
+                                let n = unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(fg, &mut t) } as usize;
+                                let mut pid = 0u32;
+                                unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, Some(&mut pid)) };
+                                let who = if fg == a.hwnd { "the target".to_string() } else if fg == b.hwnd { "the second fixture".to_string() } else { format!("another window (pid {pid}, title {} chars)", String::from_utf16_lossy(&t[..n]).chars().count()) };
+                                flines.push(format!("trial {k}: {} delivered, {} held back, other field got {:?}, in front afterwards: {who}, result {r:?}", c.passed, c.held, in_notes));
+                            }
+                        }
+                        add!("keys_no_leak_when_focus_moves", Some(fgood == 3), format!("{fgood} of 3 trials clean; {}", flines.join("; ")));
                         let before = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         let c = input::click(&permits, &sel(&sa, "apply"));
                         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -478,6 +537,73 @@ pub fn run(app: AppHandle, out: PathBuf) {
             add!("real_apps", None, "not requested (add --real-apps / measure.ps1 -RealApps)".to_string());
         }
 
+        finish(&app, &out, checks, Vec::new());
+    });
+}
+
+/// `esypilot.exe --interrupt-test <out.json>` (Milestone 2 review): the manual check that the person's own key press
+/// and click stop EsyPilot. The person runs it; message boxes ask them to press Shift, then to click, while EsyPilot
+/// types numbers into its own test window. Nothing is typed anywhere else. Writes results and quits.
+pub fn interrupt(app: AppHandle, out: PathBuf) {
+    std::thread::spawn(move || {
+        let _ = unsafe { ::windows::Win32::System::Com::CoInitializeEx(None, ::windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let scratch = out.parent().map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let mut checks = Vec::new();
+        let permits = {
+            let st = app.state::<crate::Shared>();
+            let db = st.db.lock().unwrap();
+            let _ = permits::grant_app(&db, "powershell.exe"); // the fixture, in this test's own data folder
+            permits::Permits::load(&db)
+        };
+        let ask = |text: &str| {
+            use ::windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDOK, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST};
+            let (t, c): (Vec<u16>, Vec<u16>) = (text.encode_utf16().chain([0]).collect(), "EsyPilot interruption test".encode_utf16().chain([0]).collect());
+            (unsafe { MessageBoxW(None, ::windows::core::PCWSTR(t.as_ptr()), ::windows::core::PCWSTR(c.as_ptr()), MB_OKCANCEL | MB_TOPMOST | MB_SETFOREGROUND) }) == IDOK
+        };
+        let digits: String = "0123456789".repeat(200);
+        let trials = [
+            ("manual_key_stops_typing", "press the Shift key once", crate::keyhook::gate::PERSON_KEY),
+            ("manual_click_stops_typing", "click once on an empty part of the test window (not on a button)", crate::keyhook::gate::PERSON_CLICK),
+        ];
+        match Fixture::start(&scratch) {
+            Ok(fx) => {
+                let h = fx.hwnd.0 as isize;
+                match uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)) {
+                    Ok(s) => {
+                        let notes = s.by_automation_id("notes").map(|(_, x)| x.clone()).expect("fixture notes field");
+                        for (k, (name, what, want)) in trials.iter().enumerate() {
+                            let _ = tools::act(&permits, &notes, tools::Action::SetText(String::new()), None);
+                            let msg = format!("Test {} of 2.\n\nWhen you press OK, EsyPilot types numbers into its own test window for up to 30 seconds.\n\nWait until you see numbers appearing, then {what}. Typing should stop at once.", k + 1);
+                            if !ask(&msg) {
+                                checks.push(Check { name, pass: None, detail: "cancelled by the person".into() });
+                                continue;
+                            }
+                            input::LAST_REACTION_US.store(0, Ordering::Relaxed);
+                            let t = Instant::now();
+                            let (r, c) = input::type_text_with(&permits, &notes, &digits, false, std::time::Duration::from_millis(60));
+                            let secs = t.elapsed().as_secs_f32();
+                            let field = tools::act(&permits, &notes, tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
+                            let exact = field == digits[..(c.passed as usize).min(digits.len())];
+                            let want_word = if *want == crate::keyhook::gate::PERSON_KEY { "pressed a key" } else { "clicked" };
+                            let right = matches!(r, Err(ToolError::PersonActed(ref m)) if m.contains(want_word));
+                            let us = input::LAST_REACTION_US.load(Ordering::Relaxed);
+                            checks.push(Check { name, pass: Some(right && exact && c.passed < digits.len() as u64),
+                                detail: format!("stopped after {secs:.1} s with {} of {} characters typed; the field holds exactly those: {exact}; typing noticed the person's input {:.1} ms after it; result {r:?}", c.passed, digits.len(), us as f64 / 1000.0) });
+                        }
+                    }
+                    Err(e) => checks.push(Check { name: "manual_key_stops_typing", pass: Some(false), detail: format!("the test window could not be read: {e:?}") }),
+                }
+                fx.close();
+            }
+            Err(e) => checks.push(Check { name: "manual_key_stops_typing", pass: Some(false), detail: e }),
+        }
+        let summary: Vec<String> = checks.iter().map(|c| format!("{}: {}", c.name, match c.pass { Some(true) => "passed", Some(false) => "FAILED", None => "skipped" })).collect();
+        {
+            use ::windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_OK, MB_TOPMOST};
+            let t: Vec<u16> = format!("Done. Thank you.\n\n{}", summary.join("\n")).encode_utf16().chain([0]).collect();
+            let c: Vec<u16> = "EsyPilot interruption test".encode_utf16().chain([0]).collect();
+            unsafe { MessageBoxW(None, ::windows::core::PCWSTR(t.as_ptr()), ::windows::core::PCWSTR(c.as_ptr()), MB_OK | MB_TOPMOST) };
+        }
         finish(&app, &out, checks, Vec::new());
     });
 }
