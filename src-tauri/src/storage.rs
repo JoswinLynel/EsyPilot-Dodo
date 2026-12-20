@@ -24,7 +24,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { dodo: true, cursor: true, shortcut: "Ctrl+Alt+Space".into(), tone: "mint".into() }
+        Settings { dodo: true, cursor: true, shortcut: "Win+Alt+Space".into(), tone: "mint".into() }
     }
 }
 

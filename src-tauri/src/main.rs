@@ -25,7 +25,7 @@ const HOLD_MS: u64 = 300;
 pub struct Shared {
     pub settings: Mutex<Settings>,
     problem: Mutex<Problem>,
-    db: Mutex<rusqlite::Connection>,
+    pub db: Mutex<rusqlite::Connection>,
     pub cursor: Option<overlay::Cursor>,
     dodo_menu: Mutex<Option<CheckMenuItem<Wry>>>,
     shortcut_ok: Mutex<bool>,
@@ -101,13 +101,23 @@ pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<(), String> {
     let key = valid_shortcut(&new.shortcut).ok_or_else(|| format!("\"{}\" is not a shortcut EsyPilot can use. Use a key with Ctrl, Alt or Win.", new.shortcut))?;
     let s = app.state::<Shared>();
     let old = s.settings.lock().unwrap().clone();
+    let gs = app.global_shortcut();
+    let was_ok = *s.shortcut_ok.lock().unwrap();
     if old.shortcut != new.shortcut {
-        let gs = app.global_shortcut();
-        gs.register(key).map_err(|e| format!("{} could not be used: {e}. Another app may own it.", new.shortcut))?;
-        if let Some(k) = valid_shortcut(&old.shortcut) {
-            let _ = gs.unregister(k);
+        // A shortcut that cannot be registered is never saved: the old one stays and keeps working.
+        gs.register(key).map_err(|e| {
+            warn!("shortcut {} refused: {e}", new.shortcut);
+            format!("Another app already uses {}, so EsyPilot can't. Choose another shortcut.", new.shortcut)
+        })?;
+        if was_ok {
+            if let Some(k) = valid_shortcut(&old.shortcut) {
+                let _ = gs.unregister(k);
+            }
         }
         *s.shortcut_ok.lock().unwrap() = true;
+    } else if !was_ok {
+        // Same shortcut that failed before: try again, in case the other app has since closed.
+        *s.shortcut_ok.lock().unwrap() = gs.register(key).is_ok();
     }
     storage::save_settings(&s.db.lock().unwrap(), &new).map_err(|e| format!("Settings could not be saved: {e}"))?;
     s.problem.lock().unwrap().reset.clear();
@@ -121,12 +131,15 @@ pub fn apply_settings(app: &AppHandle, new: Settings) -> Result<(), String> {
     }
     info!("settings saved: dodo {}, cursor {}, shortcut {}, colour {}", new.dodo, new.cursor, new.shortcut, new.tone);
     *s.settings.lock().unwrap() = new;
+    show_shortcut_status(app);
     let _ = app.emit("settings", app_state_of(app));
     Ok(())
 }
 
+/// Shortcuts are written the Windows way, "Win+Alt+Space"; the parser calls the Windows key Super.
 fn valid_shortcut(text: &str) -> Option<Shortcut> {
     use tauri_plugin_global_shortcut::Modifiers;
+    let text = text.split('+').map(|p| if p.eq_ignore_ascii_case("win") { "Super" } else { p }).collect::<Vec<_>>().join("+");
     let k: Shortcut = text.parse().ok()?;
     k.mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER).then_some(k)
 }
@@ -160,6 +173,9 @@ fn cursor_demo(app: AppHandle) -> Result<(), String> {
 fn dodo_layout(app: AppHandle, window: WebviewWindow, width: f64, height: f64, panel: bool) {
     let (w, h) = (width.clamp(40.0, 480.0), height.clamp(40.0, 720.0));
     place_bottom_right(&window, w, h);
+    // Also show it through Tauri, which otherwise still counts the window as hidden and drops WS_VISIBLE the next time it
+    // restyles it (set_focusable below): Dodo then vanished after the panel closed. Built unfocused, so no activation.
+    let _ = window.show();
     let Ok(hwnd) = window.hwnd() else { return };
     let hwnd = HWND(hwnd.0 as _);
     let s = app.state::<Shared>();
@@ -245,6 +261,19 @@ pub fn open_main(app: &AppHandle) {
             let _ = w.set_focus();
         }
         Err(e) => warn!("main window could not be opened: {e}"),
+    }
+}
+
+/// A shortcut that does nothing is never silent: the tray says so, and the main window shows it on every page.
+fn show_shortcut_status(app: &AppHandle) {
+    let s = app.state::<Shared>();
+    let tip = if *s.shortcut_ok.lock().unwrap() {
+        "EsyPilot".to_string()
+    } else {
+        format!("EsyPilot: {} does nothing, another app uses it", s.settings.lock().unwrap().shortcut)
+    };
+    if let Some(t) = app.tray_by_id("main") {
+        let _ = t.set_tooltip(Some(tip));
     }
 }
 
@@ -404,9 +433,11 @@ fn main() {
                 Ok(()) => *h.state::<Shared>().shortcut_ok.lock().unwrap() = true,
                 Err(e) => warn!("shortcut {} could not be registered: {e}", shortcut),
             }
+            show_shortcut_status(&h);
             let k = h.clone();
             keyhook::start(move || on_esc_twice(&k));
-            if !start_hidden {
+            // Started with Windows but the shortcut does nothing: open the window that says so instead of hiding.
+            if !start_hidden || !*h.state::<Shared>().shortcut_ok.lock().unwrap() {
                 open_main(&h);
             }
             if let Some(out) = self_test.clone() {
@@ -424,4 +455,16 @@ fn main() {
             api.prevent_exit();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shortcuts_need_ctrl_alt_or_win() {
+        assert!(super::valid_shortcut("Win+Alt+Space").is_some());
+        assert!(super::valid_shortcut("Ctrl+Alt+Q").is_some());
+        assert!(super::valid_shortcut("Shift+Q").is_none()); // would stop people typing capital Q
+        assert!(super::valid_shortcut("Q").is_none());
+        assert!(super::valid_shortcut("Ctrl+Alt+Nonsense").is_none());
+    }
 }

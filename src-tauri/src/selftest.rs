@@ -182,16 +182,52 @@ fn median(v: &mut [f64]) -> f64 {
     if v.is_empty() { 0.0 } else { v[v.len() / 2] }
 }
 
-/// Saves one of EsyPilot's own windows as a BMP, drawn by the window itself (PrintWindow), so nothing else on the
-/// screen is ever captured. For the design check in the report.
-/// A picture of one window, printed by the window itself. Dodo's transparent window prints black except the capsule;
-/// copying it from the screen does not work either, since EsyPilot keeps its overlays out of screen captures.
+/// A picture of one of EsyPilot's own windows, printed by the window itself (PrintWindow), so nothing else on the
+/// screen is ever in it. Dodo's transparent window prints black: it is pictured with `snap_dodo` instead.
 fn snap(h: HWND, path: &std::path::Path) {
-    let r = window_rect(h);
+    snap_rect(h, window_rect(h), path, false);
+}
+
+/// Dodo as it looks on screen. Dodo's window is transparent, so a screen copy would show whatever is behind it: this
+/// puts a plain window of the test's own behind Dodo first, so nothing of the person's screen can be in the picture.
+/// Returns whether Dodo's corner shows that window's colour (the background is transparent) while the picture holds
+/// more than the plain window (Dodo is drawn).
+fn snap_dodo(dodo: HWND, path: &std::path::Path) -> Option<bool> {
+    let r = window_rect(dodo);
+    let m = 24;
+    let area = RECT { left: r.left - m, top: r.top - m, right: r.right + m, bottom: r.bottom + m };
+    unsafe {
+        let back = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, windows::core::w!("STATIC"), None, WS_POPUP,
+            area.left, area.top, area.right - area.left, area.bottom - area.top, None, None, None, None).ok()?;
+        // Straight in below Dodo: covering Dodo even for a moment makes WebView2 stop drawing it as hidden.
+        let _ = SetWindowPos(back, Some(dodo), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        let end = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < end {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = DispatchMessageW(&msg);
+            }
+            sleep(10);
+        }
+        let covered = window_rect(back) == area && window_rect(dodo) == r;
+        let px = snap_rect(HWND::default(), area, path, true);
+        let _ = DestroyWindow(back);
+        let w = (area.right - area.left) as usize;
+        let at = |x: usize, y: usize| px.get((y * w + x) * 4..(y * w + x) * 4 + 3).map(|p| p.to_vec());
+        // A soft shadow may tint the corner a few shades; an opaque background would not be close.
+        let near = matches!((at(2, 2), at(m as usize + 1, m as usize + 1)), (Some(a), Some(b)) if a.iter().zip(&b).all(|(x, y)| x.abs_diff(*y) <= 8));
+        let colours = px.chunks(4).map(|p| (p[0], p[1], p[2])).collect::<std::collections::HashSet<_>>().len();
+        (covered && !px.is_empty()).then(|| near && colours > 50)
+    }
+}
+
+/// Writes a BMP of `r`, printed by window `h` or copied from the screen, and returns its BGRA pixels.
+fn snap_rect(h: HWND, r: RECT, path: &std::path::Path, from_screen: bool) -> Vec<u8> {
     let (w, hh) = (r.right - r.left, r.bottom - r.top);
     if w <= 0 || hh <= 0 {
-        return;
+        return Vec::new();
     }
+    let mut out = Vec::new();
     unsafe {
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
@@ -202,7 +238,11 @@ fn snap(h: HWND, path: &std::path::Path) {
         let mut bits = std::ptr::null_mut();
         if let Ok(bmp) = CreateDIBSection(Some(screen), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
             let old = SelectObject(mem, bmp.into());
-            let _ = windows::Win32::Storage::Xps::PrintWindow(h, mem, windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT));
+            if from_screen {
+                let _ = BitBlt(mem, 0, 0, w, hh, Some(screen), r.left, r.top, SRCCOPY);
+            } else {
+                let _ = windows::Win32::Storage::Xps::PrintWindow(h, mem, windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT));
+            }
             let px = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize);
             let mut file = Vec::with_capacity(54 + px.len());
             file.extend_from_slice(b"BM");
@@ -215,12 +255,14 @@ fn snap(h: HWND, path: &std::path::Path) {
             file.extend_from_slice(&[0u8; 16]);
             file.extend_from_slice(px);
             let _ = std::fs::write(path, file);
+            out = px.to_vec();
             SelectObject(mem, old);
             let _ = DeleteObject(bmp.into());
         }
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
     }
+    out
 }
 
 pub fn run(app: AppHandle, out: PathBuf) {
@@ -238,12 +280,17 @@ pub fn run(app: AppHandle, out: PathBuf) {
             }};
         }
 
+        let mut drawn = Vec::new();
+        let mut dprobe = |label: &'static str| if let Some(d) = hwnd_of(&app, "dodo") {
+            drawn.push((label, snap_dodo(d, &out.with_file_name(format!("diag-dodo-{label}.bmp")))));
+        };
         // 1. Windows
         let (main, dodo) = (hwnd_of(&app, "main"), hwnd_of(&app, "dodo"));
         add!("windows_exist", Some(main.is_some() && dodo.is_some() && cursor.is_some()),
             format!("main {}, dodo {}, cursor {}", main.is_some(), dodo.is_some(), cursor.is_some()));
         let (Some(main), Some(dodo)) = (main, dodo) else { return finish(&app, &out, checks, phases) };
 
+        dprobe("start");
         // 2. Dodo never takes focus at rest
         let ex = unsafe { GetWindowLongPtrW(dodo, GWL_EXSTYLE) };
         let visible = unsafe { IsWindowVisible(dodo).as_bool() };
@@ -270,6 +317,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
             add!("dodo_never_takes_focus_when_it_changes", None, "EsyPilot could not get the foreground (another app is in use)".into());
         }
 
+        dprobe("after-focus-test");
         // 3. The panel takes focus only while open, and gives it back
         if have_front && bring_main_forward(&app) {
             let _ = app.emit_to("dodo", "dodo://open-panel", ());
@@ -286,6 +334,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
             add!("panel_takes_focus_only_while_open", None, "EsyPilot could not get the foreground".into());
         }
 
+        dprobe("after-panel-test");
         // 4. Capabilities: Dodo's window cannot change settings; the main window can read the state
         let results = Arc::new(Mutex::new(Vec::<String>::new()));
         let r2 = results.clone();
@@ -371,6 +420,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
             c.hide();
         }
 
+        dprobe("after-cursor");
         // 6. Esc twice, pressed while another app is in front, as when EsyPilot works in Outlook. A helper process opens a
         //    window of its own and presses Esc there. On the test PC no keyboard hook, EsyPilot's or any other program's,
         //    was called for sent keys while an EsyPilot window was in front: an open question, in the M1 report.
@@ -394,21 +444,35 @@ pub fn run(app: AppHandle, out: PathBuf) {
             format!("two presses 120 ms apart: {quick} stop (want 1); 960 ms apart: {slow} stops (want 0); key events the hook saw: {saw} (want 8); all pressed: {}",
                 quick_sent && slow_sent));
 
-        // 7. The shortcut: hold to talk, tap to type. If another app owns the default, the same code path is tested
-        //    with Ctrl+Alt+F10, which this check chooses through the same settings call the window uses.
+        // 6b. Diagnostic, not counted: Esc twice sent while EsyPilot's own window is in front (open item D-027).
+        if bring_main_forward(&app) {
+            let seen = crate::keyhook::SEEN.load(Ordering::SeqCst);
+            let before = s.esc_twice.load(Ordering::SeqCst);
+            let sent = keys(&[(VK_ESCAPE, true), (VK_ESCAPE, false)], 30).is_ok() && { sleep(90); keys(&[(VK_ESCAPE, true), (VK_ESCAPE, false)], 30).is_ok() };
+            sleep(400);
+            add!("diag_esc_with_esypilot_in_front", None, format!("sent {sent}; key events the hook saw {} (4 if it works), stops {}",
+                crate::keyhook::SEEN.load(Ordering::SeqCst) - seen, s.esc_twice.load(Ordering::SeqCst) - before));
+            set_state(&app, "idle");
+        }
+
+        dprobe("after-esc");
+        // 7. The shortcut: hold to talk, tap to type, with the default Win+Alt+Space. If another app owns it, the same
+        //    code path is tested with Ctrl+Alt+F10, chosen through the same settings call the window uses.
+        let default = crate::storage::Settings::default().shortcut;
+        debug_assert_eq!(default, "Win+Alt+Space", "the keys below press the default");
         let mut registered = *s.shortcut_ok.lock().unwrap();
-        let mut key = VK_SPACE;
-        let mut note = String::from("Ctrl+Alt+Space");
+        let mut combo = [VK_LWIN, VK_MENU, VK_SPACE];
+        let mut note = default.clone();
         if !registered {
             let mut x = s.settings.lock().unwrap().clone();
             x.shortcut = "Ctrl+Alt+F10".into();
             registered = crate::apply_settings(&app, x).is_ok();
-            key = VK_F10;
-            note = format!("Ctrl+Alt+Space is owned by another app on this PC, so tested with Ctrl+Alt+F10 (registered {registered})");
+            combo = [VK_CONTROL, VK_MENU, VK_F10];
+            note = format!("{default} is owned by another app on this PC, so tested with Ctrl+Alt+F10 (registered {registered})");
         }
         if registered && bring_main_forward(&app) {
-            let down = [(VK_CONTROL, true), (VK_MENU, true), (key, true)];
-            let up = [(key, false), (VK_MENU, false), (VK_CONTROL, false)];
+            let down: Vec<_> = combo.iter().map(|&k| (k, true)).collect();
+            let up: Vec<_> = combo.iter().rev().map(|&k| (k, false)).collect();
             let sent = keys(&down, 20).is_ok();
             sleep(600);
             let during = *s.state.lock().unwrap();
@@ -426,6 +490,28 @@ pub fn run(app: AppHandle, out: PathBuf) {
             add!("shortcut_hold_and_tap", None, format!("{note}; could not register a shortcut or get the foreground"));
         }
 
+        // 7b. A shortcut another app owns is refused and not saved; the working one stays. This check first takes a free
+        //     Ctrl+Alt shortcut itself through Windows, standing in for the other app.
+        let taken = [(VK_F11, "F11"), (VK_F12, "F12"), (VK_J, "J"), (VK_K, "K")].into_iter().find(|(vk, _)| unsafe {
+            RegisterHotKey(None, 0xE5, HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_NOREPEAT.0), vk.0 as u32).is_ok()
+        });
+        if let Some((_, name)) = taken {
+            let before = s.settings.lock().unwrap().shortcut.clone();
+            let ok_before = *s.shortcut_ok.lock().unwrap();
+            let mut x = s.settings.lock().unwrap().clone();
+            x.shortcut = format!("Ctrl+Alt+{name}");
+            let r = crate::apply_settings(&app, x);
+            let after = s.settings.lock().unwrap().shortcut.clone();
+            let saved = crate::storage::load_settings(&s.db.lock().unwrap()).0.shortcut;
+            let ok_after = *s.shortcut_ok.lock().unwrap();
+            unsafe { let _ = UnregisterHotKey(None, 0xE5); }
+            add!("taken_shortcut_refused", Some(r.is_err() && after == before && saved == before && ok_after == ok_before),
+                format!("refused {}: \"{}\"; still {after} (saved {saved}), working {ok_after}", r.is_err(), r.err().unwrap_or_default()));
+        } else {
+            add!("taken_shortcut_refused", None, "found no free Ctrl+Alt shortcut to stand in for another app".into());
+        }
+
+        dprobe("after-shortcut");
         // 8. The log file
         let log = crate::data_dir().join("logs").join(format!("esypilot-{}.log", crate::logs::today()));
         let size = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
@@ -444,23 +530,28 @@ pub fn run(app: AppHandle, out: PathBuf) {
         click(0);
         set_state(&app, "idle");
         sleep(600);
-        snap(dodo, &dir.join("dodo-rest.bmp"));
+        let mut clear = vec![snap_dodo(dodo, &dir.join("dodo-rest.bmp"))];
         set_state(&app, "listening");
         sleep(700);
-        snap(dodo, &dir.join("dodo-listening.bmp"));
+        clear.push(snap_dodo(dodo, &dir.join("dodo-listening.bmp")));
         set_state(&app, "idle");
         let _ = app.emit_to("dodo", "dodo://open-panel", ());
         sleep(900);
-        snap(dodo, &dir.join("dodo-panel.bmp"));
+        clear.push(snap_dodo(dodo, &dir.join("dodo-panel.bmp")));
         let _ = app.emit_to("dodo", "dodo://close-panel", ());
         let original = s.settings.lock().unwrap().clone();
         let mut x = original.clone();
         x.dodo = false;
         let _ = crate::apply_settings(&app, x);
         sleep(800);
-        snap(dodo, &dir.join("capsule.bmp"));
+        clear.push(snap_dodo(dodo, &dir.join("capsule.bmp")));
         let _ = crate::apply_settings(&app, original);
         sleep(500);
+        // Pictured through the run: Dodo once vanished after its panel closed (fixed in dodo_layout).
+        add!("dodo_stays_drawn", if drawn.iter().all(|(_, d)| d.is_some()) { Some(drawn.iter().all(|(_, d)| *d == Some(true))) } else { None },
+            format!("{drawn:?}"));
+        add!("dodo_background_transparent", if clear.iter().all(|c| c.is_some()) { Some(clear.iter().all(|c| *c == Some(true))) } else { None },
+            format!("corner shows the window behind and Dodo is drawn, at rest, listening, panel, capsule: {clear:?}"));
 
         // Measured phases, sampled from outside (scripts/measure.ps1)
         set_state(&app, "idle");

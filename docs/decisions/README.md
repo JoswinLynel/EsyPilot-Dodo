@@ -16,9 +16,9 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-010 | Windows OneCore voices for speech | Accepted |
 | D-011 | Dodo as sprite packs; reduced first customisation; art pipeline | **Owner** |
 | D-012 | Approvals bound to the payload; no auto-proceed on consequential steps | Accepted |
-| D-013 | Default shortcut Ctrl+Alt+Space | Accepted (owner) |
+| D-013 | Default shortcut Ctrl+Alt+Space | Replaced by D-028 |
 | D-014 | Dodo is the companion; the arrow is the cursor and the fallback capsule | Accepted (owner) |
-| D-015 | House chrome; sage green only for EsyPilot's identity | Accepted (owner) |
+| D-015 | House chrome; sage green only for EsyPilot's identity | Replaced by D-026 |
 | D-016 | Outlook: new Outlook through UI Automation first | **Owner** (account type, test mailbox) |
 | D-017 | No browser or web-mail automation in the first release | Accepted |
 | D-018 | No payments or purchases in the first release | Accepted (owner) |
@@ -29,6 +29,10 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-023 | A small log rotator instead of `tracing` for now | Accepted |
 | D-024 | Settings in SQLite, read key by key, with recovery | Accepted |
 | D-025 | Dodo's panel is part of the Dodo window and takes focus only while open | Accepted |
+| D-026 | EsyPilot's own look: white and moss green, glass only where it floats | Accepted (owner, 20 Dec) |
+| D-027 | Esc twice is tested with keys from another process and window | Accepted; one manual check open |
+| D-028 | Win+Alt+Space by default; the shortcut is the person's to change, and never silently dead | Proposed (owner asked, 20 Dec) |
+| D-029 | Memory: baseline recorded, GPU-off rendering measured and deferred | Proposed |
 
 ## D-001 One Rust core process; windows are views
 
@@ -144,4 +148,21 @@ Replaces the EsyAI house kit for EsyPilot (amends D-015 and the Milestone 0 desi
 
 On the development PC, keys sent with `SendInput` by the EsyPilot program, and any keys sent while an EsyPilot window was in front, reached no low-level keyboard hook at all: not EsyPilot's, not a separate listener's, even with the hook just reinstalled. The same keys sent by a separate small program with its own window in front reached every hook, EsyPilot's included. The cause is not found. So the self-test starts a helper (`esypilot --press-esc <gap>`) that opens a window of its own, brings it to the front and presses Esc there, which is also the real case: Esc while EsyPilot works in another app. `src-tauri/examples/hooktest.rs` reproduces the hook check.
 
-Open: whether real key presses reach the hook while an EsyPilot window is in front. Needs the owner to press Esc twice by hand with EsyPilot in front (Milestone 2 manual check).
+Open: whether real key presses reach the hook while an EsyPilot window is in front, with EsyPilot started outside Claude's sandboxed shell. The self-test keeps this as a diagnostic (`diag_esc_with_esypilot_in_front`, not counted), and the owner's [manual checks](../testing/m1-manual-checks.md) settle it. Until then it is not called verified.
+
+## D-028 Win+Alt+Space by default; the shortcut is the person's to change, and never silently dead (owner, 20 Dec 2026)
+
+Ctrl+Alt+Space, the earlier default (D-013), is taken on the development PC, as were Ctrl+Shift+Space, Ctrl+Win+Space and Win+Shift+Space (the last two by Windows' keyboard-layout switching). Checked free there: Win+Alt+Space, Ctrl+Alt+Shift+Space and several Ctrl+Alt letters. Win+Alt+Space becomes the default: it holds with one hand like the old one, Windows assigns it nothing, apps rarely use the Win key, and it cannot be AltGr, which types characters on many keyboards. Known clash: PowerToys Command Palette uses it by default.
+
+No combination is free on every PC, so:
+- Settings has a Change button that records the keys pressed. It needs Ctrl, Alt or Win, and refuses AltGr.
+- A new shortcut is registered with Windows before it is saved. If another app has it, it is refused with that reason and the working shortcut stays.
+- If the saved shortcut cannot be registered at start, EsyPilot opens its window even when started minimised. Every page shows a warning that names the shortcut, the tray tooltip says so, and Settings offers Change or Try again.
+
+Not done: picking another default automatically when the default is taken. That would change a setting without the person's choice.
+
+## D-029 Memory: baseline recorded, GPU-off rendering measured and deferred
+
+The 531 MB idle figure in the first Milestone 1 report was the working sets of EsyPilot's eight processes added together. That counts memory the WebView2 processes share several times. Private working set, the measure Task Manager shows, was 175 MB with the main window open and 161 MB with it closed. The WebView2 GPU process is the largest single part, at about 104 MB.
+
+Measured on this PC: `--disable-gpu` brings the private working set to 99 MB (86 MB with the main window closed), with all checks passing, identical pictures and CPU within noise. One renderer for both windows (`--renderer-process-limit=1`) saves about 10 MB and couples the windows; not worth it. GPU-off is deferred rather than adopted. Software rendering moves the glass blur and every animation onto the CPU, and Milestone 1 has no real workload to measure that against. Decide in Milestone 4, when tasks, the step list and speech can be measured both ways. It is one line (`additional_browser_args` on both windows), or the `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` environment variable for a trial.

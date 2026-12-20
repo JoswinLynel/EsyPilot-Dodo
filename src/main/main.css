@@ -50,3 +50,8 @@ body { background: linear-gradient(90deg, var(--tint) 0px, var(--tint-soft) 260p
 .warn { display: flex; align-items: center; gap: 8px; margin: 0 20px 16px; padding: 8px 12px; border-radius: 12px; background: var(--careful-wash); color: #6e4006; font-size: 13px; }
 .help p + p { margin-top: 10px; }
 .help { padding: 20px; }
+.keys { display: inline-flex; gap: 4px; }
+.hint { margin: 0 20px 12px; }
+.banner p { flex: 1; }
+.warn .btn, .banner .btn { margin-left: auto; flex: none; }
+.row-actions.stack { flex-direction: column; align-items: flex-end; gap: 8px; }

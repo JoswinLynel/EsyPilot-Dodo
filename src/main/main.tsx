@@ -84,6 +84,45 @@ function DodoControls({ s, change }: { s: Settings; change: (n: Partial<Settings
   );
 }
 
+/** Records a new shortcut from the keys pressed. EsyPilot registers it before saving, so a taken one is refused. */
+function ShortcutPicker({ shortcut, ok, save, retry }: { shortcut: string; ok: boolean; save: (shortcut: string) => Promise<unknown>; retry: () => void }) {
+  const [recording, setRecording] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (["Control", "Alt", "Shift", "Meta", "OS", "AltGraph"].includes(e.key)) return;
+      if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey) { setRecording(false); setMessage(""); return; }
+      if (e.getModifierState("AltGraph")) { setMessage("That is AltGr, which types characters on many keyboards. Choose another."); return; }
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) { setMessage("Use Ctrl, Alt or Win with a key, so ordinary typing keeps working."); return; }
+      const mods = [e.ctrlKey && "Ctrl", e.metaKey && "Win", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+      setRecording(false);
+      save([...mods, e.code.replace(/^(Key|Digit)/, "")].join("+")).then(() => setMessage(""), (err) => setMessage(String(err)));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [recording]);
+  return (
+    <>
+      <div className="row">
+        <div className="row-text">Hold to talk, tap to type<span className="small">Works in any app. Press Esc twice to stop EsyPilot at any time.</span></div>
+        <div className="row-actions stack">
+          {recording ? <span className="small" role="status">Press the new keys, or Esc to cancel</span> : <span className="keys" aria-label={`Shortcut ${shortcut}`}>{keys(shortcut)}</span>}
+          <button className="btn" onClick={() => { setMessage(""); setRecording(!recording); }}>{recording ? "Cancel" : "Change"}</button>
+        </div>
+      </div>
+      {recording && <p className="small hint">If nothing appears when you press them, another app is using those keys.</p>}
+      {message && <p className="warn" role="alert"><span className="dot careful" aria-hidden="true" />{message}</p>}
+      {!ok && !message && (
+        <p className="warn"><span className="dot careful" aria-hidden="true" />Another app already uses {shortcut}, so it does nothing. Change it, or close that app and try again.
+          <button className="btn" onClick={retry}>Try again</button></p>
+      )}
+    </>
+  );
+}
+
 function App() {
   const [page, setPage] = useState<Page>("home");
   const [state, setState] = useState<AppState | null>(null);
@@ -130,6 +169,13 @@ function App() {
             </div>
           )}
           {error && <div className="banner" role="alert"><Icon id="i-alert" /><p>{error}</p></div>}
+          {s && state && !state.shortcut_ok && page !== "settings" && (
+            <div className="banner" role="alert">
+              <Icon id="i-alert" />
+              <p>Your shortcut {s.shortcut} does nothing: another app already uses it.</p>
+              <button className="btn" onClick={() => setPage("settings")}>Change shortcut</button>
+            </div>
+          )}
 
           {page === "home" && s && (
             <>
@@ -196,11 +242,8 @@ function App() {
                 </section>
                 <section className="card" aria-label="Shortcut">
                   <div className="card-head"><h2 className="card-title">Shortcut</h2></div>
-                  <div className="row">
-                    <div className="row-text">Hold to talk, tap to type<span className="small">Works in any app. Press Esc twice to stop EsyPilot at any time.</span></div>
-                    <span className="row-actions" style={{ gap: 4 }}>{keys(s.shortcut)}</span>
-                  </div>
-                  {!state.shortcut_ok && <p className="warn"><span className="dot careful" aria-hidden="true" />Another app already uses this shortcut, so it does nothing. Close that app and restart EsyPilot.</p>}
+                  <ShortcutPicker shortcut={s.shortcut} ok={state.shortcut_ok} retry={() => change({})}
+                    save={(shortcut) => saveSettings({ ...s, shortcut }).then(setState)} />
                 </section>
                 <section className="card" aria-label="Your data">
                   <div className="card-head"><h2 className="card-title">Your data</h2></div>

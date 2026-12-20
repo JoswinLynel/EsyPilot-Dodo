@@ -15,7 +15,7 @@ EsyType already runs this capture-trim-transcribe chain reliably on this PC. Esy
 ## 2. Push to talk
 
 - **Default:** hold the shortcut to talk, tap it to open the text box. The release of a chord shortcut comes from the global-shortcut plugin; single-key options (such as Right Ctrl) need the low-level keyboard hook, as in EsyType's `keyhook.rs`.
-- **Collision:** EsyType owns Ctrl+Space and offers Right Ctrl, Right Alt or Right Shift as single keys. EsyPilot's default must avoid all of them. Proposed default: **Ctrl+Alt+Space**. Setup checks the shortcut is free by registering it, and offers another if not. Owner decision D-013.
+- **Collision:** EsyType owns Ctrl+Space and offers Right Ctrl, Right Alt or Right Shift as single keys. EsyPilot's default must avoid all of them. Default: **Win+Alt+Space** (D-028, replacing Ctrl+Alt+Space from D-013, which was taken on the development PC). A new shortcut is registered before it is saved, and one that stops working is shown, never silent.
 - Held-key repeats arrive as new presses; only the first press counts until release (EsyType 0.14.1).
 - The microphone stream is opened at press and closed at release, so Windows' own microphone-in-use indicator is accurate; the listening state shows in Dodo or the capsule the whole time.
 

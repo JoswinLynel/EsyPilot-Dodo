@@ -11,7 +11,7 @@ result = json.loads((folder / "selftest.json").read_text(encoding="utf-8"))
 rows = list(csv.DictReader(open(folder / "samples.csv", encoding="ascii")))
 
 for c in result["checks"]:
-    mark = {True: "PASS", False: "FAIL", None: "SKIP"}[c["pass"]]
+    mark = "INFO" if c["name"].startswith("diag_") else {True: "PASS", False: "FAIL", None: "SKIP"}[c["pass"]]
     print(f"{mark}  {c['name']}: {c['detail']}")
 print()
 print("| Phase | Seconds | CPU % of machine, median (range) | Working set MB, median (range) | Private MB, median (range) | Processes |")
