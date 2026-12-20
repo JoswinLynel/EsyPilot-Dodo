@@ -15,6 +15,7 @@
 - Step 8: reading a window's text with Windows OCR (that window only, on this PC); finding files and Recent items in granted folders only, and refusing to open programs and scripts.
 - The developer inspector, `esypilot --inspect <process id | app id> <out.json>` (D-030, D-031): a snapshot of one window with content redacted, its words masked wherever labels or automation ids repeat them. It starts nothing else of EsyPilot.
 - Step 9 (owner's OK): read-only checks on real File Explorer and Excel, run with `measure.ps1 -Mode automation-test -RealApps`. The test opens its own Explorer window on its own folder and its own Excel instance on its own file, and closes only those.
+- Step 11: measured against Milestone 1 (six runs each): idle CPU and memory unchanged; UI Automation adds under 1 MB; snapshots of the fixture about 95 ms and of Explorer about 87 ms. Report: [m2-report.md](docs/milestones/m2-report.md). Step 10 (Outlook) still to do.
 
 ### Milestone 1: desktop foundation (20 December 2026)
 

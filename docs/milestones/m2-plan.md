@@ -1,6 +1,6 @@
 # Milestone 2 plan: Windows automation foundation
 
-Status: **approved by the owner on 20 December 2026**, with decisions D-030 to D-032. Work is on the `milestone-2` branch. Steps 9 and 10 wait for the owner's go. Date: 20 December 2026.
+Status: **approved by the owner on 20 December 2026**, with decisions D-030 to D-032. Work is on the `milestone-2` branch. Steps 1 to 9 and 11 are done ([report](m2-report.md)); step 10 waits for the owner's Outlook details. Date: 20 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-2-windows-automation-foundation). Design rules from [Windows automation](../architecture/windows-automation.md), [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and the [testing strategy](../testing/strategy.md). This plan says how, in what order, and how each part is proven.
 
