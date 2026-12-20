@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 const MIGRATIONS: &[&str] = &[
     // 1: Milestone 1
     "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    // 2: Milestone 2, the apps and folders the person lets EsyPilot use (screens arrive in Milestone 4)
+    "CREATE TABLE app_grants (app TEXT PRIMARY KEY, granted_ms INTEGER NOT NULL);
+     CREATE TABLE folder_grants (path TEXT PRIMARY KEY, can_change INTEGER NOT NULL DEFAULT 0, granted_ms INTEGER NOT NULL);",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

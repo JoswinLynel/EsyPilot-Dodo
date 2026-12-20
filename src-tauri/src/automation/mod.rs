@@ -3,7 +3,9 @@
 pub mod fixture;
 pub mod suite;
 pub mod snapshot;
+pub mod tools;
 pub mod uia;
 pub mod apps;
 pub mod error;
+pub mod permits;
 pub mod windows;

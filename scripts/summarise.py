@@ -6,6 +6,8 @@ import statistics
 import sys
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding='utf-8')  # results hold names like Löschen and test text with emoji
+
 folder = Path(sys.argv[1])
 result = json.loads((folder / "selftest.json").read_text(encoding="utf-8"))
 rows = list(csv.DictReader(open(folder / "samples.csv", encoding="ascii")))

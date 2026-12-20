@@ -2,7 +2,7 @@
 //! running app so EsyPilot's own windows can be watched while other apps are driven. Writes results and quits.
 //! Each Milestone 2 step adds its checks here.
 use super::fixture::Fixture;
-use super::{apps, snapshot, uia, windows};
+use super::{apps, permits, snapshot, tools, uia, windows};
 use super::error::ToolError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -238,6 +238,82 @@ pub fn run(app: AppHandle, out: PathBuf) {
                 fx.close();
             }
             Err(e) => add!("snapshot_has_every_control", Some(false), e),
+        }
+
+        // Step 6: the control tools on the fixture, with read-back; the risk gate; permissions.
+        let permits = {
+            let st = app.state::<crate::Shared>();
+            let db = st.db.lock().unwrap();
+            let _ = permits::grant_app(&db, "powershell.exe"); // the fixture runs as powershell.exe, in this test's own data folder
+            let _ = permits::grant_folder(&db, &scratch, false);
+            permits::Permits::load(&db)
+        };
+        if let Some(c) = app.state::<crate::Shared>().cursor.clone() {
+            tools::set_sink(move |e| if let tools::ActionEvent::Started { rect, .. } = e {
+                c.point_at(::windows::Win32::Foundation::RECT { left: rect[0], top: rect[1], right: rect[2], bottom: rect[3] });
+            });
+        }
+        match Fixture::start(&scratch) {
+            Ok(fx) => {
+                let h = fx.hwnd.0 as isize;
+                match uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)) {
+                    Ok(s) => {
+                        let sel = |aid: &str| s.by_automation_id(aid).map(|(_, x)| x.clone()).unwrap_or_else(|| panic!("fixture control {aid} missing"));
+                        let item = |name: &str| s.nodes.iter().position(|n| n.name == name && (n.role == "list item" || n.role == "tree item")).map(|i| s.selectors[i].clone());
+                        let act = |x: &snapshot::Selector, a: tools::Action| tools::act(&permits, x, a, None);
+                        let status = sel("status");
+                        let r1 = act(&sel("name"), tools::Action::SetText("Ada Lovelace".into()));
+                        let uni = "Zoë – 東京 🙂";
+                        let r2 = act(&sel("notes"), tools::Action::SetText(uni.into()));
+                        add!("tool_set_text_reads_back", Some(r1.as_ref().is_ok_and(|d| d.verified) && r2.as_ref().is_ok_and(|d| d.verified && d.observed == uni)), format!("{r1:?}; Unicode: {r2:?}"));
+                        let ro = act(&sel("fixed"), tools::Action::SetText("x".into()));
+                        let pw = act(&sel("secret"), tools::Action::SetText("x".into()));
+                        let off = act(&sel("unavailable"), tools::Action::Invoke(tools::Expect::Nothing));
+                        add!("tool_refuses_read_only_disabled_password", Some(matches!(ro, Err(ToolError::Disabled(_))) && matches!(pw, Err(ToolError::PasswordField(_))) && matches!(off, Err(ToolError::Disabled(_)))),
+                            format!("read-only: {ro:?}; password: {pw:?}; disabled button: {off:?}"));
+                        let r = act(&sel("apply"), tools::Action::Invoke(tools::Expect::TextChanges(status.clone())));
+                        add!("tool_invoke_verified", Some(r.as_ref().is_ok_and(|d| d.verified && d.observed == "Applied 1")), format!("{r:?}"));
+                        let on = act(&sel("remember"), tools::Action::Toggle(true));
+                        let off = act(&sel("remember"), tools::Action::Toggle(false));
+                        add!("tool_toggle_verified", Some(on.as_ref().is_ok_and(|d| d.verified) && off.as_ref().is_ok_and(|d| d.verified)), format!("on: {on:?}; off: {off:?}"));
+                        let radio = act(&sel("large"), tools::Action::Select);
+                        let blue = item("Blue").map(|x| act(&x, tools::Action::Select));
+                        add!("tool_select_verified", Some(radio.as_ref().is_ok_and(|d| d.verified) && blue.as_ref().is_some_and(|b| b.as_ref().is_ok_and(|d| d.verified))), format!("radio: {radio:?}; list item: {blue:?}"));
+                        // WinForms (.NET Framework) tree nodes come through without names; the first expandable node is "Documents".
+                        let docs = s.nodes.iter().position(|n| n.role == "tree" && n.depth > 1 && n.patterns.contains(&"expand")).map(|i| s.selectors[i].clone());
+                        let open = docs.as_ref().map(|x| act(x, tools::Action::Expand(true)));
+                        let shut = docs.as_ref().map(|x| act(x, tools::Action::Expand(false)));
+                        add!("tool_expand_collapse_verified", Some(open.as_ref().is_some_and(|r| r.as_ref().is_ok_and(|d| d.verified)) && shut.as_ref().is_some_and(|r| r.as_ref().is_ok_and(|d| d.verified))), format!("expand: {open:?}; collapse: {shut:?}"));
+                        let menu = tools::navigate_menu(&permits, fx.pid, vec!["File".into(), "Recent".into(), "Report.txt".into()], tools::Expect::TextChanges(status.clone()), None);
+                        add!("tool_navigate_menu_verified", Some(menu.as_ref().is_ok_and(|d| d.verified && d.observed.ends_with("Opened Report.txt"))), format!("{menu:?}"));
+                        let f = act(&sel("name"), tools::Action::Focus);
+                        let which = tools::focused_control(fx.pid);
+                        add!("tool_focus_and_focused_control", Some(f.as_ref().is_ok_and(|d| d.verified) && which.as_ref().is_ok_and(|w| w.2 == "name")), format!("{f:?}; focused: {which:?}"));
+                        let read = act(&sel("notes"), tools::Action::Read);
+                        add!("tool_read_text", Some(read.as_ref().is_ok_and(|d| d.observed == uni)), format!("{read:?}"));
+                        let mut refused = Vec::new();
+                        for aid in ["risk_send", "risk_delete", "risk_submit", "risk_envoyer", "risk_löschen", "risk_senden"] {
+                            refused.push((aid, matches!(act(&sel(aid), tools::Action::Invoke(tools::Expect::Nothing)), Err(ToolError::Denied(_)))));
+                        }
+                        let after = act(&status, tools::Action::Read).map(|d| d.observed);
+                        add!("tool_consequential_refused_without_approval", Some(refused.iter().all(|r| r.1) && !after.as_ref().is_ok_and(|t| t.starts_with("Pressed"))),
+                            format!("refused: {refused:?}; status afterwards {after:?}"));
+                        let dialog = act(&sel("open_dialog"), tools::Action::Invoke(tools::Expect::WindowAppears));
+                        let closed = windows::of_process(fx.pid).into_iter().find(|w| w.title == "Fixture dialog").map(|w| {
+                            let h = w.hwnd;
+                            let ok = uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)).ok().and_then(|d| d.by_automation_id("dialog_ok").map(|(_, x)| x.clone()));
+                            ok.map(|x| act(&x, tools::Action::Invoke(tools::Expect::Gone)))
+                        });
+                        add!("tool_dialog_opens_and_closes", Some(dialog.as_ref().is_ok_and(|d| d.verified) && matches!(closed, Some(Some(Ok(ref d))) if d.verified)), format!("open: {dialog:?}; OK pressed: {closed:?}"));
+                        let none = tools::act(&permits::Permits::default(), &sel("apply"), tools::Action::Invoke(tools::Expect::Nothing), None);
+                        add!("tool_needs_app_permission", Some(matches!(none, Err(ToolError::Denied(_)))), format!("with nothing granted: {none:?}"));
+                    }
+                    Err(e) => add!("tool_set_text_reads_back", Some(false), format!("{e:?}")),
+                }
+                if let Some(c) = app.state::<crate::Shared>().cursor.clone() { c.hide(); }
+                fx.close();
+            }
+            Err(e) => add!("tool_set_text_reads_back", Some(false), e),
         }
 
         finish(&app, &out, checks, Vec::new());
