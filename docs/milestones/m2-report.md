@@ -94,11 +94,21 @@ In normal use none of this memory is spent: the engine is reachable only from th
 
 ## 5. Not verified
 
+- **Stopping when the person presses a key or clicks** is built (keyboard and mouse hooks count only the person's own input) but not tested by the automation: the test cannot act as a person, because its own input is marked as injected and ignored by design. During the keyboard checks the counter stayed at 0. It needs a manual check.
 - **Opening a file with its app** is not run for real: on this PC it would open a file in the owner's Notepad, browser or File Explorer. Its refusals are tested.
 - **Real Outlook** (step 10).
 - **Mixed DPI**: this PC has one screen.
 - **Side effects of the real-app checks**: Excel and Explorer may add the test's file and folder (under `D:\AI Projects\Tools\esypilot\runs\`) to their Recent lists. Claude's shell sees a private copy of the registry, so this could not be checked.
 - **Security software and synthetic input**: nothing flagged it on this PC.
+
+## 5a. What the real-app checks opened (step 9)
+
+The owner approved plan item 3 ("OK for the tests to open their own Excel instance and their own File Explorer window on a test folder") and then said "Build it, then Step 9" in reply to the question whether to start step 9 with real Excel and File Explorer. The test opened these itself; it never inspected a window that was already open.
+
+- Six runs used `--real-apps`: three in step 9 (`m2-s9`, `m2-s9b` and `m2-s9c`, the two reruns after fixing the extension match and the redaction) and three in step 11 (`s11-auto-1` to `-3`, for the Explorer timing target). The step 11 runs relied on the step 9 approval; the owner was not asked again.
+- Each run opened one File Explorer window (`explorer.exe <run folder>\explorer-test`, three test files) and one separate Excel process (`EXCEL.EXE /x /r <run folder>\excel-test.csv`). It read them, then closed only those: the Explorer window by a close message, Excel by closing its window, after which it ended by itself every time (never forced).
+- Before each run no Excel process was running. In the step 11 runs one File Explorer window was already open; it was left alone and still open afterwards. Nothing was typed or clicked in either app.
+- Every automation run, routine or not, also launches Calculator (step 3) and closes it only when the test started it.
 
 ## 6. Open items
 
@@ -109,3 +119,29 @@ In normal use none of this memory is spent: the engine is reachable only from th
 ## 7. Decisions
 
 D-030, D-031 and D-032 were accepted with the plan. No new decisions.
+
+## Appendix: test inventory
+
+**Automation test** (`esypilot --automation-test <file> [--real-apps]`): 55 checks and 1 diagnostic, 56 entries in its result file.
+
+| Area | Checks |
+|---|---|
+| Fixture (2) | fixture_starts, fixture_closes |
+| Memory (1) | uia_memory_at_idle |
+| Windows (3) | windows_finds_fixture_by_process, windows_leaves_out_esypilot, windows_skips_hidden |
+| Apps (5) | apps_match_start_menu, apps_find_by_name, apps_launch_store_app, apps_closes_what_it_started, apps_focus_window |
+| UI Automation and hung apps (7) | uia_reads_a_window, fixture_hangs_on_request, uia_hung_app_times_out, uia_fresh_worker_serves_next_call, uia_own_timeout_on_hung_app, uia_esypilot_keeps_answering, uia_lost_workers_finish |
+| Snapshots (7) | snapshot_has_every_control, snapshot_reads_state_and_text, snapshot_never_reads_passwords, snapshot_ids_in_order, snapshot_time, snapshot_finds_elements_again, snapshot_stale_when_gone |
+| Control tools and gate (12) | tool_set_text_reads_back, tool_refuses_read_only_disabled_password, tool_invoke_verified, tool_toggle_verified, tool_select_verified, tool_expand_collapse_verified, tool_navigate_menu_verified, tool_focus_and_focused_control, tool_read_text, tool_consequential_refused_without_approval, tool_dialog_opens_and_closes, tool_needs_app_permission |
+| Keyboard and mouse (7) | keys_type_unicode_reads_back, keys_chord_then_type, keys_type_line_breaks, keys_refuse_password_and_enter_on_send, keys_stop_when_window_changes, mouse_click_and_pointer_returns, mouse_refuses_consequential |
+| OCR (2) | ocr_reads_known_text, ocr_refuses_closed_window |
+| Files (3) | files_search_in_granted_folder, files_refuse_outside_and_programs, files_recent_items_listed |
+| Inspector (2) | inspector_redacts_content, inspector_unknown_target |
+| Real apps, only with `--real-apps` (4) | real_explorer_snapshot, real_explorer_closed_only_its_window, real_excel_snapshot, real_excel_quit_only_its_instance |
+| Diagnostic, no pass or fail (1) | diag_person_input_during_test |
+
+With `--real-apps`: 55 pass. Without it (a routine run): the 4 real-app checks are replaced by one `real_apps` entry marked skipped ("not requested"), so 51 pass, 1 skipped, 1 diagnostic.
+
+**Milestone 1 self-test** (`esypilot --self-test <file>`): 16 checks and 1 diagnostic (diag_esc_with_esypilot_in_front), unchanged from Milestone 1.
+
+**Unit tests** (`cargo test --offline`): 23.
