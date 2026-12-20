@@ -169,7 +169,7 @@ fn count_fill_pixels(r: RECT) -> usize {
     }
 }
 
-fn window_rect(h: HWND) -> RECT {
+pub(crate) fn window_rect(h: HWND) -> RECT {
     let mut r = RECT::default();
     unsafe {
         let _ = GetWindowRect(h, &mut r);
@@ -224,6 +224,26 @@ fn snap_dodo(dodo: HWND, path: &std::path::Path) -> Option<bool> {
 /// Writes a BMP of `r`, printed by window `h` or copied from the screen, and returns its BGRA pixels.
 fn snap_rect(h: HWND, r: RECT, path: &std::path::Path, from_screen: bool) -> Vec<u8> {
     let (w, hh) = (r.right - r.left, r.bottom - r.top);
+    let px = pixels(h, r, from_screen);
+    if !px.is_empty() {
+        let mut file = Vec::with_capacity(54 + px.len());
+        file.extend_from_slice(b"BM");
+        file.extend_from_slice(&((54 + px.len()) as u32).to_le_bytes());
+        file.extend_from_slice(&[0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0]);
+        file.extend_from_slice(&w.to_le_bytes());
+        file.extend_from_slice(&(-hh).to_le_bytes());
+        file.extend_from_slice(&[1, 0, 32, 0, 0, 0, 0, 0]);
+        file.extend_from_slice(&(px.len() as u32).to_le_bytes());
+        file.extend_from_slice(&[0u8; 16]);
+        file.extend_from_slice(&px);
+        let _ = std::fs::write(path, file);
+    }
+    px
+}
+
+/// BGRA pixels of `r` (top row first), printed by window `h` itself or copied from the screen.
+pub(crate) fn pixels(h: HWND, r: RECT, from_screen: bool) -> Vec<u8> {
+    let (w, hh) = (r.right - r.left, r.bottom - r.top);
     if w <= 0 || hh <= 0 {
         return Vec::new();
     }
@@ -243,19 +263,7 @@ fn snap_rect(h: HWND, r: RECT, path: &std::path::Path, from_screen: bool) -> Vec
             } else {
                 let _ = windows::Win32::Storage::Xps::PrintWindow(h, mem, windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT));
             }
-            let px = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize);
-            let mut file = Vec::with_capacity(54 + px.len());
-            file.extend_from_slice(b"BM");
-            file.extend_from_slice(&((54 + px.len()) as u32).to_le_bytes());
-            file.extend_from_slice(&[0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0]);
-            file.extend_from_slice(&w.to_le_bytes());
-            file.extend_from_slice(&(-hh).to_le_bytes());
-            file.extend_from_slice(&[1, 0, 32, 0, 0, 0, 0, 0]);
-            file.extend_from_slice(&(px.len() as u32).to_le_bytes());
-            file.extend_from_slice(&[0u8; 16]);
-            file.extend_from_slice(px);
-            let _ = std::fs::write(path, file);
-            out = px.to_vec();
+            out = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize).to_vec();
             SelectObject(mem, old);
             let _ = DeleteObject(bmp.into());
         }

@@ -6,6 +6,13 @@
 
 - Plan approved with D-030 to D-032 ([m2-plan.md](docs/milestones/m2-plan.md)).
 - Step 1: the Windows features for UI Automation, Shell and OCR; the fixture window the automation tests drive (`scripts/fixture/fixture.ps1`); `esypilot.exe --automation-test <out.json>`, also run by `scripts/measure.ps1 -Mode automation-test`.
+- Step 2: listing top-level windows with their program and whether they run as administrator; EsyPilot's own, hidden and cloaked windows left out.
+- Step 3: installed apps from the Start menu and App Paths, matched by name; launching (Store apps too) and bringing the window forward.
+- Step 4: a UI Automation worker pool with time limits, so an app that stops answering gives "not responding" without holding EsyPilot up.
+- Step 5: window snapshots of the controls that matter, with numbered ids, and finding a control again after the window changes. Password values are never read.
+- Step 6: control tools (set text, press, switch, select, expand, focus, read, menus) that read back what they did; a risk check in English, French and German that refuses sending, deleting and paying until an approval card exists (Milestone 4); app and folder grants, default deny.
+- Step 7: keyboard and mouse fallbacks that type only into the window in front and stop when another window comes forward or the person presses a key or clicks; the pointer is put back after a click.
+- Step 8: reading a window's text with Windows OCR (that window only, on this PC); finding files and Recent items in granted folders only, and refusing to open programs and scripts.
 
 ### Milestone 1: desktop foundation (20 December 2026)
 

@@ -2,7 +2,7 @@
 //! running app so EsyPilot's own windows can be watched while other apps are driven. Writes results and quits.
 //! Each Milestone 2 step adds its checks here.
 use super::fixture::Fixture;
-use super::{apps, input, permits, snapshot, tools, uia, windows};
+use super::{apps, files, input, ocr, permits, snapshot, tools, uia, windows};
 use super::error::ToolError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -379,6 +379,54 @@ pub fn run(app: AppHandle, out: PathBuf) {
             (a, b) => add!("keys_type_unicode_reads_back", Some(false), format!("{:?} {:?}", a.err(), b.err())),
         }
         add!("diag_person_input_during_test", None, format!("key presses and clicks by the person while the keyboard tests ran: {}", crate::keyhook::PERSON.load(Ordering::Relaxed) - person_before));
+
+        // Step 8: OCR of the test's own window, and the file tools inside the test's own granted folder.
+        match Fixture::start(&scratch) {
+            Ok(fx) => {
+                let wr = crate::selftest::window_rect(fx.hwnd);
+                match ocr::read_window(fx.hwnd.0 as isize) {
+                    Ok(r) => {
+                        let _ = std::fs::write(scratch.join("fixture-ocr.json"), serde_json::to_string_pretty(&r).unwrap_or_default()); // the test's own window only
+                        let text = r.text().to_lowercase();
+                        let inside = r.lines.iter().all(|l| l.rect[0] >= wr.left && l.rect[1] >= wr.top && l.rect[2] <= wr.right && l.rect[3] <= wr.bottom);
+                        let want = ["cannot be changed", "apply", "unavailable", "ready"];
+                        let missing: Vec<_> = want.iter().filter(|w| !text.contains(*w)).collect();
+                        add!("ocr_reads_known_text", Some(missing.is_empty() && inside && !text.contains("fixture-secret")),
+                            format!("{} lines in {} ms ({}); missing {missing:?}; every line inside the window: {inside}", r.lines.len(), r.ms, r.language));
+                    }
+                    Err(e) => add!("ocr_reads_known_text", Some(false), format!("{e:?}")),
+                }
+                fx.close();
+            }
+            Err(e) => add!("ocr_reads_known_text", Some(false), e),
+        }
+        let gone = ocr::read_window(0);
+        add!("ocr_refuses_closed_window", Some(matches!(gone, Err(ToolError::Stale(_)))), format!("{gone:?}"));
+
+        let root = scratch.join("files");
+        let made = [root.join("Q3 report.txt"), root.join("2026").join("December").join("report final.docx"), root.join("notes.txt"), root.join("2026").join("budget.xlsx")]
+            .iter().all(|p| p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(p, "EsyPilot automation test").is_ok());
+        let t = Instant::now();
+        let found = files::search(&permits, &root, "report", 50);
+        let names: Vec<String> = found.as_ref().map(|s| { let mut v: Vec<_> = s.found.iter().map(|f| f.path.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect(); v.sort(); v }).unwrap_or_default();
+        add!("files_search_in_granted_folder", Some(made && names == ["Q3 report.txt", "report final.docx"] && found.as_ref().is_ok_and(|s| s.complete)),
+            format!("found {names:?} in {} ms, {} entries looked at", t.elapsed().as_millis(), found.as_ref().map_or(0, |s| s.visited)));
+        let windir = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
+        let outside = files::search(&permits, &windir, "notepad", 5);
+        let script = root.join("run.cmd");
+        let _ = std::fs::write(&script, "echo EsyPilot test");
+        let open_script = files::may_open(&permits, &script);
+        let open_outside = files::may_open(&permits, &windir.join("win.ini"));
+        let open_missing = files::may_open(&permits, &root.join("missing.txt"));
+        let open_ok = files::may_open(&permits, &root.join("notes.txt"));
+        add!("files_refuse_outside_and_programs", Some(matches!(outside, Err(ToolError::Denied(_))) && matches!(open_script, Err(ToolError::Denied(_)))
+            && matches!(open_outside, Err(ToolError::Denied(_))) && matches!(open_missing, Err(ToolError::NotFound(_))) && open_ok.is_ok()),
+            format!("search outside: {:?}; open .cmd: {open_script:?}; open outside: {open_outside:?}; missing: {open_missing:?}; a granted .txt: {open_ok:?}", outside.err()));
+        match files::recent(&permits) {
+            // Names of the person's recent files are never written here: counts only.
+            Ok((total, mine)) => add!("files_recent_items_listed", Some(true), format!("{total} Recent items read; {} inside granted folders (the test grants only its own folder)", mine.len())),
+            Err(e) => add!("files_recent_items_listed", Some(false), format!("{e:?}")),
+        }
 
         finish(&app, &out, checks, Vec::new());
     });
