@@ -1,14 +1,17 @@
-//! Esc pressed twice stops everything, wherever the focus is. A low-level keyboard hook (EsyType's keyhook.rs pattern)
-//! notes only whether a key was Esc, pressed or released, and when; it passes every key on and does no work itself,
-//! so typing is never slowed. A second thread decides whether two presses make a stop. No key codes other than Esc
-//! leave the hook, so nothing typed is ever recorded.
+//! The low-level keyboard and mouse hooks (EsyType's keyhook.rs pattern), on their own thread.
+//! - Esc pressed twice stops everything, wherever the focus is. The hook notes only whether a key was Esc, pressed or
+//!   released, and when; a second thread decides whether two presses make a stop. No other key codes leave the hook,
+//!   so nothing typed is ever recorded.
+//! - The input gate (`gate`): while EsyPilot types or clicks, any keyboard or mouse event that does not carry
+//!   EsyPilot's own tag stops it at once (D-033), and the hooks' own health is checked by a heartbeat.
+use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
+    CallNextHookEx, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 
 /// Two Esc presses within this many milliseconds.
@@ -18,8 +21,8 @@ pub const WINDOW_MS: u32 = 500;
 static EVENTS: OnceLock<Mutex<Sender<(bool, bool, u32)>>> = OnceLock::new();
 /// Key events the hook has seen (a count only), so the self-test can tell a missing hook from a missed pair.
 pub static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-/// Key presses, clicks and wheel turns that came from the person, not from a program (counts only, nothing else is
-/// kept). Automation stops typing or clicking when this changes under it (Milestone 2 plan, section 5).
+/// Keyboard and mouse events that are not EsyPilot's own: the person's, or another program's acting for them (counts
+/// only, nothing else is kept). Automation stops typing or clicking when this changes under it (D-033).
 pub static PERSON: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Default)]
@@ -58,7 +61,7 @@ impl EscTwice {
     }
 }
 
-/// Installs the hook; `on_stop` runs on the hook's helper thread each time Esc is pressed twice.
+/// Installs the hooks on their own thread; `on_stop` runs on a helper thread each time Esc is pressed twice.
 pub fn start(on_stop: impl Fn() + Send + 'static) {
     let (tx, rx) = channel();
     if EVENTS.set(Mutex::new(tx)).is_err() {
@@ -75,19 +78,16 @@ pub fn start(on_stop: impl Fn() + Send + 'static) {
     std::thread::Builder::new()
         .name("keyhook".into())
         .spawn(|| unsafe {
-            let module = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok();
-            if SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module.map(|m| m.into()), 0).is_err() {
-                warn!("keyhook: the keyboard hook could not be installed; Esc twice will not stop tasks");
-                return;
-            }
-            if SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module.map(|m| m.into()), 0).is_err() {
-                warn!("keyhook: the mouse hook could not be installed; automation will not type or click");
-            } else {
-                gate::INSTALLED.store(true, std::sync::atomic::Ordering::SeqCst); // both hooks run: automation may send input
-            }
-            info!("keyboard hook installed");
+            use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+            // Windows silently removes a low-level hook that answers too slowly, so this thread gets the CPU first.
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+            gate::HOOK_THREAD.store(GetCurrentThreadId(), SeqCst);
+            gate::install();
+            info!("keyboard hook installed: {}", gate::INSTALLED.load(SeqCst));
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {} // the hook runs on this thread's message loop
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                gate::on_thread_message(msg.message); // the hooks run on this thread's message loop
+            }
         })
         .ok();
 }
@@ -98,15 +98,20 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
         let msg = wparam.0 as u32;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let injected = kb.flags.0 & LLKHF_INJECTED.0 != 0;
-        if down && !injected {
-            PERSON.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            gate::person(gate::PERSON_KEY);
+        gate::called(0);
+        if injected && kb.dwExtraInfo == gate::PROBE {
+            gate::beat(0);
+            return LRESULT(1); // EsyPilot's heartbeat: no app ever sees it
         }
-        if injected && kb.dwExtraInfo == gate::TAG && !gate::key(down, kb.vkCode << 16 | kb.scanCode) {
-            return LRESULT(1); // EsyPilot's own key, held back: the target is no longer in front
+        if injected && kb.dwExtraInfo == gate::TAG {
+            if !gate::key(down, kb.vkCode << 16 | kb.scanCode) {
+                return LRESULT(1); // EsyPilot's own key, held back: the target is no longer ready
+            }
+        } else {
+            gate::other(gate::KEY, injected);
         }
         if down || msg == WM_KEYUP || msg == WM_SYSKEYUP {
-            SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            SEEN.fetch_add(1, Relaxed);
             if let Some(tx) = EVENTS.get() {
                 let _ = tx.lock().map(|t| t.send((kb.vkCode == VK_ESCAPE.0 as u32, down, kb.time)));
             }
@@ -115,50 +120,84 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-/// Counts the person's clicks and wheel turns (not moves); passes everything on.
 unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
         let msg = wparam.0 as u32;
-        let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
         let injected = m.flags & LLMHF_INJECTED != 0;
-        if press && !injected {
-            PERSON.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            gate::person(gate::PERSON_CLICK);
-        }
-        let button = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP);
-        let which = match msg { WM_LBUTTONDOWN | WM_LBUTTONUP => 1, WM_RBUTTONDOWN | WM_RBUTTONUP => 2, _ => 3 };
-        if injected && button && m.dwExtraInfo == gate::TAG && !gate::key(matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN), 0xFFFF_0000 | which) {
+        gate::called(1);
+        if injected && m.dwExtraInfo == gate::PROBE {
+            gate::beat(1);
             return LRESULT(1);
+        }
+        let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+        let button = press || matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+        if injected && m.dwExtraInfo == gate::TAG {
+            let which = match msg { WM_LBUTTONDOWN | WM_LBUTTONUP => 1, WM_RBUTTONDOWN | WM_RBUTTONUP => 2, _ => 3 };
+            if button && !gate::key(press, 0xFFFF_0000 | which) {
+                return LRESULT(1);
+            }
+        } else {
+            gate::other(if button { gate::CLICK } else if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) { gate::WHEEL } else { gate::MOVE }, injected);
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// The gate for EsyPilot's own keys and clicks (Milestone 2 review, input leak). `SendInput` only queues events; Windows
-/// decides which window gets each one later, when it processes it, and gives it to whichever window is in front then.
-/// A check made before sending can therefore never be sure. This hook is called for every event at the moment it is
-/// processed, before it is handed to a window, so it is where EsyPilot's events are checked: while a session is open,
-/// each of EsyPilot's key or button presses passes only if the target window is still in front and, when known, the
-/// same control still has the keyboard focus. Once one is held back, or the person presses a key or clicks, every later
-/// press is held back too. A release passes only if its press did, so no key is left held down and none is released in
-/// another window.
+/// The gate for EsyPilot's own keys and clicks (Milestone 2 review). While a session is open:
+/// - Any keyboard or mouse event without EsyPilot's tag stops it at once, whether Windows marks it as hardware input
+///   or as sent by a program (D-033). EsyPilot's own events carry `TAG`.
+/// - EsyPilot's own key and button presses pass only while the target is still ready (`key`). A release passes only if
+///   its press did, so no key is left held down and none is released in another window.
+/// - A heartbeat proves both hooks are still called: Windows removes a hook that answers too slowly without telling
+///   the program, and a removed hook would see nothing the person does. The heartbeat is a few events (a key
+///   release of an unassigned key, a pointer move of one pixel and back) sent through `SendInput`, the same queue hardware input
+///   enters, and swallowed by the hooks so no app sees them. They are answered only if Windows still calls both hooks.
+///   The hooks are installed again at the start of every session, which also puts them first in the chain of hooks,
+///   so no other program's hook can swallow the person's input before EsyPilot sees it.
 pub mod gate {
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering::SeqCst};
     use std::sync::Mutex;
+    use std::time::{Duration, Instant};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetGUIThreadInfo, GUITHREADINFO};
 
-    /// Carried in `dwExtraInfo` by EsyPilot's own events ("ESYP").
+    /// Carried in `dwExtraInfo` by EsyPilot's own events ("ESYP") and by its heartbeat ("ESPH").
     pub const TAG: usize = 0x4553_5950;
+    pub const PROBE: usize = 0x4553_5048;
+    /// How often a session's heartbeat is checked, and how long both hooks get to answer it.
+    pub const HEARTBEAT: Duration = Duration::from_millis(100);
+
+    // Why a session stopped.
     pub const TARGET_LEFT: u8 = 1;
     pub const FOCUS_MOVED: u8 = 2;
     pub const PERSON_KEY: u8 = 3;
     pub const PERSON_CLICK: u8 = 4;
     /// Windows reported no window in front for a moment (it does while switching); stopping is the safe answer.
     pub const NO_FOREGROUND: u8 = 5;
+    /// A hook did not answer the heartbeat: EsyPilot cannot see the person's input, so it does not go on.
+    pub const WATCH_LOST: u8 = 6;
+    pub const PERSON_MOVE: u8 = 7;
+    pub const PERSON_WHEEL: u8 = 8;
+    /// Added to a PERSON_ reason when Windows marked the event as sent by a program, not by hardware.
+    pub const FROM_PROGRAM: u8 = 0x10;
+
+    // Kinds of input that is not EsyPilot's own.
+    pub const KEY: usize = 0;
+    pub const CLICK: usize = 1;
+    pub const MOVE: usize = 2;
+    pub const WHEEL: usize = 3;
 
     pub(super) static INSTALLED: AtomicBool = AtomicBool::new(false);
+    pub(super) static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
+    static HOOKS: [AtomicIsize; 2] = [AtomicIsize::new(0), AtomicIsize::new(0)];
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    /// Test only: the hooks stay removed (`hooks_off_for_test`).
+    static BLOCKED: AtomicBool = AtomicBool::new(false);
+    const REINSTALL: u32 = 0x8000 + 1; // WM_APP + 1
+    const OFF: u32 = 0x8000 + 2;
+    const ON: u32 = 0x8000 + 3;
+
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     /// Diagnostic only: count presses that reach another window instead of holding them back (root-cause evidence).
     static OBSERVE: AtomicBool = AtomicBool::new(false);
@@ -170,21 +209,149 @@ pub mod gate {
     static HELD: AtomicU64 = AtomicU64::new(0);
     static ELSEWHERE: AtomicU64 = AtomicU64::new(0);
     static DOWN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-    /// When the gate first stopped, and when the sender first saw it (microseconds), for the manual interruption test.
+    /// Characters the sender has delivered in this session, and how many it had when the gate stopped.
+    static TYPED: AtomicU64 = AtomicU64::new(0);
+    static TYPED_AT_STOP: AtomicU64 = AtomicU64::new(0);
+    /// When the gate first stopped, and when the sender first saw it (microseconds).
     static STOP_AT: AtomicU64 = AtomicU64::new(0);
     static SEEN_AT: AtomicU64 = AtomicU64::new(0);
-    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    /// Events that were not EsyPilot's, by kind: [hardware, sent by a program]. Counts only.
+    static OTHER: [[AtomicU64; 4]; 2] = [
+        [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+        [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+    ];
+    /// Heartbeats answered and the last time each hook was called at all: [keyboard, mouse].
+    static BEATS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+    static LAST_CALL: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+    static ONE: Mutex<()> = Mutex::new(());
+    /// Heartbeat events Windows accepted (diagnostic).
+    static SENT: AtomicU64 = AtomicU64::new(0);
 
-    fn now_us() -> u64 {
-        EPOCH.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64 + 1
+    pub fn now_us() -> u64 {
+        EPOCH.get_or_init(Instant::now).elapsed().as_micros() as u64 + 1
     }
 
     fn stop(why: u8) {
         if STOP.compare_exchange(0, why, SeqCst, SeqCst).is_ok() {
             STOP_AT.store(now_us(), SeqCst);
+            TYPED_AT_STOP.store(TYPED.load(SeqCst), SeqCst);
         }
     }
-    static ONE: Mutex<()> = Mutex::new(());
+
+    pub(super) fn called(hook: usize) {
+        LAST_CALL[hook].store(now_us(), SeqCst);
+    }
+
+    pub(super) fn beat(hook: usize) {
+        BEATS[hook].fetch_add(1, SeqCst);
+    }
+
+    /// An event that is not EsyPilot's own: the person, or another program acting for them. Stops a session at once.
+    pub(super) fn other(kind: usize, injected: bool) {
+        OTHER[injected as usize][kind].fetch_add(1, SeqCst);
+        super::PERSON.fetch_add(1, SeqCst);
+        if ACTIVE.load(SeqCst) && !OBSERVE.load(SeqCst) {
+            let why = [PERSON_KEY, PERSON_CLICK, PERSON_MOVE, PERSON_WHEEL][kind];
+            stop(if injected { why | FROM_PROGRAM } else { why });
+        }
+    }
+
+    /// On the hook thread: removes both hooks and installs them again (unless a test has turned them off).
+    pub(super) fn install() {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, WH_KEYBOARD_LL, WH_MOUSE_LL};
+        INSTALLED.store(false, SeqCst);
+        for h in &HOOKS {
+            let old = h.swap(0, SeqCst);
+            if old != 0 {
+                let _ = unsafe { UnhookWindowsHookEx(HHOOK(old as _)) };
+            }
+        }
+        if !BLOCKED.load(SeqCst) {
+            let module = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None) }.ok();
+            let kb = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(super::hook), module.map(|m| m.into()), 0) };
+            let ms = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(super::mouse), module.map(|m| m.into()), 0) };
+            if kb.is_err() {
+                warn!("keyhook: the keyboard hook could not be installed; Esc twice will not stop tasks and automation will not type or click");
+            }
+            if ms.is_err() {
+                warn!("keyhook: the mouse hook could not be installed; automation will not type or click");
+            }
+            HOOKS[0].store(kb.as_ref().map(|h| h.0 as isize).unwrap_or(0), SeqCst);
+            HOOKS[1].store(ms.as_ref().map(|h| h.0 as isize).unwrap_or(0), SeqCst);
+            INSTALLED.store(kb.is_ok() && ms.is_ok(), SeqCst);
+        }
+        GENERATION.fetch_add(1, SeqCst);
+    }
+
+    pub(super) fn on_thread_message(m: u32) {
+        match m {
+            REINSTALL => install(),
+            OFF => {
+                BLOCKED.store(true, SeqCst);
+                install();
+            }
+            ON => {
+                BLOCKED.store(false, SeqCst);
+                install();
+            }
+            _ => {}
+        }
+    }
+
+    /// Asks the hook thread to act on `m` and waits until it has.
+    fn ask_hook_thread(m: u32) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
+        let g = GENERATION.load(SeqCst);
+        let t = HOOK_THREAD.load(SeqCst);
+        if t == 0 || unsafe { PostThreadMessageW(t, m, Default::default(), Default::default()) }.is_err() {
+            return false;
+        }
+        let end = Instant::now() + Duration::from_millis(1000);
+        while Instant::now() < end {
+            if GENERATION.load(SeqCst) != g {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
+
+    /// Test only: removes the hooks for real and keeps them removed (`off`), or installs them again.
+    pub fn hooks_off_for_test(off: bool) -> bool {
+        ask_hook_thread(if off { OFF } else { ON })
+    }
+
+    /// Sends one heartbeat pair; true if Windows took both events.
+    fn send_beat() -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        let k = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_NONAME, dwFlags: KEYEVENTF_KEYUP, dwExtraInfo: PROBE, ..Default::default() } } };
+        // Windows drops mouse events that change nothing (a move or a wheel turn of zero) before the hooks, so the mouse
+        // beat is a move of one pixel and its reverse, both swallowed by the hook: the pointer never moves. Were the
+        // hook gone, it would move one pixel and straight back.
+        let mv = |dx: i32| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dwFlags: MOUSEEVENTF_MOVE, dwExtraInfo: PROBE, ..Default::default() } } };
+        let n = unsafe { SendInput(&[k, mv(1), mv(-1)], std::mem::size_of::<INPUT>() as i32) };
+        SENT.fetch_add(n as u64, SeqCst);
+        n == 3
+    }
+
+    /// Sends a heartbeat and waits up to `within` for both hooks to answer it.
+    pub fn heartbeat(within: Duration) -> bool {
+        let before = [BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)];
+        if !send_beat() {
+            return false;
+        }
+        let end = Instant::now() + within;
+        loop {
+            if BEATS[0].load(SeqCst) > before[0] && BEATS[1].load(SeqCst) > before[1] {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+    }
 
     /// The window with the keyboard focus in `thread`, 0 if none.
     pub fn focus_of(thread: u32) -> isize {
@@ -235,57 +402,133 @@ pub mod gate {
         }
     }
 
-    /// The person pressed a key or clicked: if EsyPilot is typing or clicking, it stops at once.
-    pub(super) fn person(what: u8) {
-        if ACTIVE.load(SeqCst) && !OBSERVE.load(SeqCst) {
-            stop(what);
-        }
-    }
-
     /// One typing or clicking operation. Only one at a time; closing it (drop) makes the gate hold back everything.
     pub struct Session {
         _one: std::sync::MutexGuard<'static, ()>,
+        next_beat: std::cell::Cell<Instant>,
+        beat_sent: std::cell::Cell<[u64; 2]>,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
     pub struct Counts {
-        /// EsyPilot's presses that reached the target.
+        /// EsyPilot's presses (or characters) that reached the target.
         pub passed: u64,
-        /// Its presses held back by the gate.
+        /// Its presses held back by the gate, or characters not sent.
         pub held: u64,
         /// Diagnostic sessions only: presses that reached another window.
         pub elsewhere: u64,
     }
 
-    /// Opens a session for `target` (a top-level window). With `focus`, the control with the keyboard focus in that
-    /// window must also stay the same. Fails when the hooks are not running: then EsyPilot must not send keys at all.
-    pub fn begin(target: HWND, thread: u32, focus: bool, observe: bool) -> Result<Session, &'static str> {
-        if !super::gate::INSTALLED.load(SeqCst) {
-            return Err("the keyboard and mouse guard is not running");
+    /// What the hooks saw, for the log and the tests (counts only, never which keys).
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+    pub struct Seen {
+        /// Not EsyPilot's, marked by Windows as hardware input: keys (down and up), button presses and releases,
+        /// pointer moves, wheel turns.
+        pub hardware: [u64; 4],
+        /// Not EsyPilot's, marked as sent by a program.
+        pub program: [u64; 4],
+        /// Heartbeat events answered by the keyboard and the mouse hook (one key event and two mouse events a beat).
+        pub beats: [u64; 2],
+    }
+
+    impl Seen {
+        pub fn since(&self, before: &Seen) -> Seen {
+            let d = |a: [u64; 4], b: [u64; 4]| [0, 1, 2, 3].map(|i| a[i] - b[i]);
+            Seen { hardware: d(self.hardware, before.hardware), program: d(self.program, before.program), beats: [self.beats[0] - before.beats[0], self.beats[1] - before.beats[1]] }
         }
+        pub fn describe(&self) -> String {
+            let k = |a: [u64; 4]| format!("{} key events, {} button events, {} pointer moves, {} wheel turns", a[0], a[1], a[2], a[3]);
+            format!("hardware input: {}; input from programs: {}; heartbeats answered: keyboard {}, mouse {}", k(self.hardware), k(self.program), self.beats[0], self.beats[1])
+        }
+    }
+
+    pub fn seen() -> Seen {
+        let r = |a: &[AtomicU64; 4]| [0, 1, 2, 3].map(|i| a[i].load(SeqCst));
+        Seen { hardware: r(&OTHER[0]), program: r(&OTHER[1]), beats: [BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)] }
+    }
+
+    /// Characters the open session has delivered so far.
+    pub fn typed_so_far() -> u64 {
+        TYPED.load(SeqCst)
+    }
+
+    /// Milliseconds since each hook was last called by Windows for anything: [keyboard, mouse].
+    pub fn since_last_call_ms() -> [u64; 2] {
+        let now = now_us();
+        [0, 1].map(|i| now.saturating_sub(LAST_CALL[i].load(SeqCst)) / 1000)
+    }
+
+    /// Opens a session for `target` (a top-level window). With `focus`, the control with the keyboard focus in that
+    /// window must also stay the same. The hooks are installed again and must answer a heartbeat first; if they do
+    /// not, EsyPilot must not type or click at all.
+    pub fn begin(target: HWND, thread: u32, focus: bool, observe: bool) -> Result<Session, &'static str> {
         let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if !ask_hook_thread(REINSTALL) || !INSTALLED.load(SeqCst) {
+            return Err("EsyPilot could not install its keyboard and mouse watch");
+        }
+        if !heartbeat(HEARTBEAT) {
+            let b = seen().beats;
+            warn!("heartbeat not answered: keyboard {} and mouse {} beats so far, sent {}", b[0], b[1], SENT.load(SeqCst));
+            return Err("EsyPilot could not confirm that it sees keyboard and mouse input");
+        }
         TARGET.store(target.0 as isize, SeqCst);
         THREAD.store(thread, SeqCst);
         FOCUS.store(if focus { focus_of(thread) } else { 0 }, SeqCst);
-        for c in [&PASSED, &HELD, &ELSEWHERE] {
+        for c in [&PASSED, &HELD, &ELSEWHERE, &TYPED, &TYPED_AT_STOP, &STOP_AT, &SEEN_AT] {
             c.store(0, SeqCst);
         }
         STOP.store(0, SeqCst);
-        STOP_AT.store(0, SeqCst);
-        SEEN_AT.store(0, SeqCst);
         OBSERVE.store(observe, SeqCst);
         ACTIVE.store(true, SeqCst);
-        Ok(Session { _one: one })
+        // The first beat of the session goes out now; the first check, `HEARTBEAT` later, needs its answer.
+        let beats = [BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)];
+        if !send_beat() {
+            ACTIVE.store(false, SeqCst);
+            return Err("EsyPilot could not confirm that it sees keyboard and mouse input");
+        }
+        Ok(Session { _one: one, next_beat: std::cell::Cell::new(Instant::now() + HEARTBEAT), beat_sent: std::cell::Cell::new(beats) })
     }
 
     impl Session {
-        /// Why the gate stopped this session, 0 if it has not.
+        /// Why the gate stopped this session, 0 if it has not. Also runs the heartbeat: every `HEARTBEAT`, the beat sent
+        /// at the last check must have been answered by both hooks, or the session stops with `WATCH_LOST`.
         pub fn stopped(&self) -> u8 {
+            if STOP.load(SeqCst) == 0 && Instant::now() >= self.next_beat.get() {
+                let sent = self.beat_sent.get();
+                if BEATS[0].load(SeqCst) <= sent[0] || BEATS[1].load(SeqCst) <= sent[1] {
+                    stop(WATCH_LOST);
+                } else {
+                    self.beat_sent.set([BEATS[0].load(SeqCst), BEATS[1].load(SeqCst)]);
+                    if !send_beat() {
+                        stop(WATCH_LOST);
+                    }
+                    self.next_beat.set(Instant::now() + HEARTBEAT);
+                }
+            }
             let why = STOP.load(SeqCst);
             if why != 0 {
                 let _ = SEEN_AT.compare_exchange(0, now_us(), SeqCst, SeqCst);
             }
             why
+        }
+        /// The sender reports each character it has delivered, so a stop knows how many came after it.
+        pub fn typed(&self, n: u64) {
+            TYPED.store(n, SeqCst);
+        }
+        /// When the gate stopped, on the `now_us` clock (0 if it has not).
+        pub fn stop_at_us(&self) -> u64 {
+            STOP_AT.load(SeqCst)
+        }
+        /// Characters delivered after the gate stopped (the one already on its way, at most).
+        pub fn typed_after_stop(&self) -> u64 {
+            if STOP.load(SeqCst) == 0 { 0 } else { TYPED.load(SeqCst).saturating_sub(TYPED_AT_STOP.load(SeqCst)) }
+        }
+        /// Waits `d`, or less if the gate stops meanwhile.
+        pub fn pause(&self, d: Duration) {
+            let end = Instant::now() + d;
+            while Instant::now() < end && self.stopped() == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         /// Microseconds from the gate stopping to the sender noticing, once it has.
         pub fn reaction_us(&self) -> Option<u64> {
@@ -297,17 +540,17 @@ pub mod gate {
         }
         /// Waits until the hook has decided on `presses` presses of this session. False if it did not in time
         /// (Windows removes a hook that stops answering, so the caller must stop sending).
-        pub fn settle(&self, presses: u64, within: std::time::Duration) -> bool {
-            let end = std::time::Instant::now() + within;
+        pub fn settle(&self, presses: u64, within: Duration) -> bool {
+            let end = Instant::now() + within;
             loop {
                 let c = self.counts();
                 if c.passed + c.held >= presses {
                     return true;
                 }
-                if std::time::Instant::now() >= end {
+                if Instant::now() >= end {
                     return false;
                 }
-                std::thread::sleep(std::time::Duration::from_micros(200));
+                std::thread::sleep(Duration::from_micros(200));
             }
         }
     }
@@ -317,6 +560,21 @@ pub mod gate {
             ACTIVE.store(false, SeqCst);
             OBSERVE.store(false, SeqCst);
         }
+    }
+
+    /// The words for a stop by input that was not EsyPilot's.
+    pub fn person_words(why: u8) -> Option<&'static str> {
+        Some(match why {
+            PERSON_KEY => "you pressed or released a key",
+            PERSON_CLICK => "you pressed or released a mouse button",
+            PERSON_MOVE => "you moved the mouse",
+            PERSON_WHEEL => "you turned the mouse wheel",
+            w if w == PERSON_KEY | FROM_PROGRAM => "another program sent a key",
+            w if w == PERSON_CLICK | FROM_PROGRAM => "another program sent a mouse click",
+            w if w == PERSON_MOVE | FROM_PROGRAM => "another program moved the mouse",
+            w if w == PERSON_WHEEL | FROM_PROGRAM => "another program turned the mouse wheel",
+            _ => return None,
+        })
     }
 }
 
@@ -356,7 +614,7 @@ mod tests {
         assert!(!gate::key(true, 65 << 16));
         assert!(!gate::key(false, 65 << 16));
         assert!(!gate::key(false, 66 << 16));
-        gate::person(gate::PERSON_KEY); // the person typing with no session open changes nothing
+        gate::other(gate::KEY, false); // the person typing with no session open changes nothing
         assert!(!gate::key(true, 66 << 16));
     }
 

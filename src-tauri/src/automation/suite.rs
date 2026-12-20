@@ -355,7 +355,17 @@ pub fn run(app: AppHandle, out: PathBuf) {
                         // The input gate (Milestone 2 review): the test changes the foreground window, or the focus inside the
                         // target, while typing, and checks that nothing reaches anywhere but the target.
                         let read = |x: &snapshot::Selector| tools::act(&permits, x, tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
-                        let clear = |x: &snapshot::Selector| { let _ = tools::act(&permits, x, tools::Action::SetText(String::new()), None); };
+                        // Empties a field and waits until it reads back empty: keys still queued by the diagnostic, which types
+                        // the old way, can arrive after a first clear.
+                        let clear = |x: &snapshot::Selector| {
+                            for _ in 0..20 {
+                                let _ = tools::act(&permits, x, tools::Action::SetText(String::new()), None);
+                                std::thread::sleep(std::time::Duration::from_millis(50));
+                                if tools::act(&permits, x, tools::Action::Read, None).is_ok_and(|d| d.observed.is_empty()) {
+                                    return;
+                                }
+                            }
+                        };
                         let digits: String = "0123456789".repeat(200);
                         // Runs `then` once at least 20 characters have arrived in `x`, so the change lands mid-text.
                         let when_typing = |x: snapshot::Selector, then: Box<dyn FnOnce() -> bool + Send>| std::thread::spawn(move || {
@@ -416,7 +426,12 @@ pub fn run(app: AppHandle, out: PathBuf) {
                             let to = a_notes.clone();
                             let mover = when_typing(a_name.clone(), Box::new(move || uia::call(std::time::Duration::from_secs(2), move |u| unsafe { snapshot::find_again(u, &to).map(|(e, _)| e.SetFocus().is_ok()) }).unwrap_or(false)));
                             let (r, c) = input::type_text_with(&permits, &a_name, &digits, false, std::time::Duration::from_millis(2));
-                            let moved = mover.join().unwrap_or(false);
+                            let asked = mover.join().unwrap_or(false);
+                            // Where the focus really is afterwards (the call that moved it can report a timeout while the
+                            // app is busy taking characters, yet still move it).
+                            let tn = a_notes.clone();
+                            let moved = uia::call(std::time::Duration::from_secs(3), move |u| unsafe { snapshot::find_again(u, &tn).map(|(e, _)| e.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool())) }).unwrap_or(false);
+                            let _ = asked;
                             let (in_name, in_notes) = (read(&a_name), read(&a_notes));
                             let ok = moved && matches!(r, Err(ToolError::ForegroundChanged(ref m)) if m.contains("focus moved")) && in_notes.is_empty() && in_name == digits[..(c.passed as usize).min(digits.len())];
                             fgood += ok as u32;
@@ -433,10 +448,88 @@ pub fn run(app: AppHandle, out: PathBuf) {
                                 let mut pid = 0u32;
                                 unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(fg, Some(&mut pid)) };
                                 let who = if fg == a.hwnd { "the target".to_string() } else if fg == b.hwnd { "the second fixture".to_string() } else { format!("another window (pid {pid}, title {} chars)", String::from_utf16_lossy(&t[..n]).chars().count()) };
-                                flines.push(format!("trial {k}: {} delivered, {} held back, other field got {:?}, in front afterwards: {who}, result {r:?}", c.passed, c.held, in_notes));
+                                flines.push(format!("trial {k}: focus moved by the test {moved}; {} delivered, {} held back, the typed field holds {} characters (exact {}), other field got {:?}, in front afterwards: {who}, result {r:?}",
+                                    c.passed, c.held, in_name.chars().count(), in_name == digits[..(c.passed as usize).min(digits.len())], in_notes));
                             }
                         }
                         add!("keys_no_leak_when_focus_moves", Some(fgood == 3), format!("{fgood} of 3 trials clean; {}", flines.join("; ")));
+                        // Review fix (D-033): input that is not EsyPilot's own stops typing at once. A separate program (this
+                        // exe's --send-input helper) sends a key, then a click on the test window, while EsyPilot types, as
+                        // the person or another program would. Three trials each.
+                        let ah = a.hwnd.0 as isize;
+                        let helper = |kind: &'static str| -> Box<dyn FnOnce() -> bool + Send> {
+                            Box::new(move || std::process::Command::new(std::env::current_exe().unwrap_or_default()).args(["--send-input", kind, &ah.to_string()])
+                                .status().is_ok_and(|st| st.code() == Some(0)))
+                        };
+                        let last_run = || input::LAST_RUN.lock().map(|r| *r).unwrap_or(None);
+                        // The pointer rests on the test window's status line (a label) for the click, and is put back after.
+                        let mut pointer_was = ::windows::Win32::Foundation::POINT::default();
+                        let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pointer_was) };
+                        let status_rect = sa.by_automation_id("status").map(|(n, _)| n.rect);
+                        for (name, kind, words) in [("keys_stop_on_other_input_key", "key", "another program sent a key"), ("keys_stop_on_other_input_click", "click", "another program sent a mouse click")] {
+                            if kind == "click" {
+                                if let Some(r) = status_rect {
+                                    let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::SetCursorPos(r[0] + 40, (r[1] + r[3]) / 2) };
+                                }
+                            }
+                            let (mut good, mut lines) = (0, Vec::new());
+                            for k in 1..=3 {
+                                clear(&a_notes);
+                                let h = when_typing(a_notes.clone(), helper(kind));
+                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2));
+                                let sent = h.join().unwrap_or(false);
+                                let run = last_run();
+                                let field = read(&a_notes);
+                                let exact = field == digits[..(c.passed as usize).min(digits.len())];
+                                let after = run.map(|x| x.typed_after_stop);
+                                let ok = sent && matches!(r, Err(ToolError::PersonActed(ref m)) if m.contains(words)) && exact && after.is_some_and(|n| n <= 1) && (c.passed as usize) < digits.len();
+                                good += ok as u32;
+                                if !ok || k == 1 {
+                                    lines.push(format!("trial {k}: helper sent {sent}; {} of {} typed, {after:?} after the stop, reaction {:?} us, field exact {exact}; {}; result {r:?}",
+                                        c.passed, digits.len(), run.and_then(|x| x.reaction_us), run.map(|x| x.seen.describe()).unwrap_or_default()));
+                                }
+                            }
+                            add!(name, Some(good == 3), format!("{good} of 3 trials stopped by the helper's {kind} with at most 1 character after it; {}", lines.join("; ")));
+                        }
+                        let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::SetCursorPos(pointer_was.x, pointer_was.y) };
+                        // Watcher failure: the hooks are really removed (as Windows does with a hook that answers too
+                        // slowly). Mid-typing, the heartbeat must catch it and stop within two beats; before typing, nothing
+                        // may be typed at all.
+                        let removed_at = std::sync::Arc::new(std::sync::Mutex::new((0u64, 0u64)));
+                        let (mut wgood, mut wlines) = (0, Vec::new());
+                        for k in 1..=3 {
+                            clear(&a_notes);
+                            let at = removed_at.clone();
+                            let h = when_typing(a_notes.clone(), Box::new(move || {
+                                let ok = crate::keyhook::gate::hooks_off_for_test(true);
+                                *at.lock().unwrap() = (crate::keyhook::gate::now_us(), crate::keyhook::gate::typed_so_far());
+                                ok
+                            }));
+                            let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2));
+                            let off = h.join().unwrap_or(false);
+                            let restored = crate::keyhook::gate::hooks_off_for_test(false);
+                            let (t_off, typed_off) = *removed_at.lock().unwrap();
+                            let run = last_run();
+                            let ms = run.map(|x| x.stop_at_us.saturating_sub(t_off) as f64 / 1000.0);
+                            let field = read(&a_notes);
+                            let exact = field == digits[..(c.passed as usize).min(digits.len())];
+                            let limit = 2.0 * crate::keyhook::gate::HEARTBEAT.as_millis() as f64 + 20.0;
+                            let ok = off && restored && matches!(r, Err(ToolError::CannotWatch(_))) && exact && ms.is_some_and(|m| m <= limit);
+                            wgood += ok as u32;
+                            if !ok || k == 1 {
+                                wlines.push(format!("trial {k}: hooks removed {off}, restored {restored}; stopped {ms:?} ms after the removal (limit {limit} ms), {} characters typed after it; field exact {exact}; result {r:?}",
+                                    c.passed.saturating_sub(typed_off)));
+                            }
+                        }
+                        add!("watch_lost_stops_typing", Some(wgood == 3), format!("{wgood} of 3 trials; {}", wlines.join("; ")));
+                        clear(&a_notes);
+                        let off = crate::keyhook::gate::hooks_off_for_test(true);
+                        let refused = input::type_text(&permits, &a_notes, "abc");
+                        let restored = crate::keyhook::gate::hooks_off_for_test(false);
+                        let field = read(&a_notes);
+                        let again = input::type_text(&permits, &a_notes, "ok");
+                        add!("watch_missing_refuses_typing", Some(off && restored && matches!(refused, Err(ToolError::CannotWatch(_))) && field.is_empty() && again.as_ref().is_ok_and(|d| d.verified)),
+                            format!("hooks removed {off}: {refused:?}; the field held {field:?}; hooks back {restored}, then typing: {again:?}"));
                         let before = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         let c = input::click(&permits, &sel(&sa, "apply"));
                         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -537,14 +630,19 @@ pub fn run(app: AppHandle, out: PathBuf) {
             add!("real_apps", None, "not requested (add --real-apps / measure.ps1 -RealApps)".to_string());
         }
 
+        data_isolation(&scratch, &mut checks);
+
         finish(&app, &out, checks, Vec::new());
     });
 }
 
-/// `esypilot.exe --interrupt-test <out.json>` (Milestone 2 review): the manual check that the person's own key press
-/// and click stop EsyPilot. The person runs it; message boxes ask them to press Shift, then to click, while EsyPilot
-/// types numbers into its own test window. Nothing is typed anywhere else. Writes results and quits.
+/// `esypilot.exe --interrupt-test <out.json>` (Milestone 2 review): the manual check that the person's own key press,
+/// click and mouse movement stop EsyPilot. Run by the person through `scripts/interrupt-test.ps1`, which gives it its own
+/// data folder. Two calibration steps first record what the hooks see of the person with nothing being typed: with
+/// EsyPilot's own message box in front (decision D-027), then with the test window in front. Then three tests, each with
+/// up to three attempts; every attempt is recorded. Nothing is typed anywhere but the test window. Writes results, quits.
 pub fn interrupt(app: AppHandle, out: PathBuf) {
+    use crate::keyhook::gate;
     std::thread::spawn(move || {
         let _ = unsafe { ::windows::Win32::System::Com::CoInitializeEx(None, ::windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let scratch = out.parent().map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -561,34 +659,62 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
             (unsafe { MessageBoxW(None, ::windows::core::PCWSTR(t.as_ptr()), ::windows::core::PCWSTR(c.as_ptr()), MB_OKCANCEL | MB_TOPMOST | MB_SETFOREGROUND) }) == IDOK
         };
         let digits: String = "0123456789".repeat(200);
-        let trials = [
-            ("manual_key_stops_typing", "press the Shift key once", crate::keyhook::gate::PERSON_KEY),
-            ("manual_click_stops_typing", "click once on an empty part of the test window (not on a button)", crate::keyhook::gate::PERSON_CLICK),
-        ];
         match Fixture::start(&scratch) {
             Ok(fx) => {
                 let h = fx.hwnd.0 as isize;
                 match uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)) {
                     Ok(s) => {
                         let notes = s.by_automation_id("notes").map(|(_, x)| x.clone()).expect("fixture notes field");
-                        for (k, (name, what, want)) in trials.iter().enumerate() {
-                            let _ = tools::act(&permits, &notes, tools::Action::SetText(String::new()), None);
-                            let msg = format!("Test {} of 2.\n\nWhen you press OK, EsyPilot types numbers into its own test window for up to 30 seconds.\n\nWait until you see numbers appearing, then {what}. Typing should stop at once.", k + 1);
-                            if !ask(&msg) {
-                                checks.push(Check { name, pass: None, detail: "cancelled by the person".into() });
-                                continue;
+                        // Calibration 1: EsyPilot's own window in front.
+                        let before = gate::seen();
+                        let go = ask("Calibration 1 of 2: nothing is typed.\n\nWhile this box is open, press the Shift key once. Then click OK with the mouse.");
+                        let c1 = gate::seen().since(&before);
+                        checks.push(Check { name: "calibration_with_esypilot_box_in_front", pass: None, detail: if go { c1.describe() } else { "cancelled".into() } });
+                        // Calibration 2: the test window in front, nothing typed.
+                        if ask("Calibration 2 of 2: nothing is typed.\n\nWhen you press OK, the test window comes to the front for 8 seconds. In that time press Shift once, then click once on its grey area.") {
+                            apps::focus_window(fx.hwnd);
+                            let before = gate::seen();
+                            std::thread::sleep(std::time::Duration::from_secs(8));
+                            checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: format!("{}; ms since each hook was last called (keyboard, mouse): {:?}", gate::seen().since(&before).describe(), gate::since_last_call_ms()) });
+                        } else {
+                            checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: "cancelled".into() });
+                        }
+                        let tests = [
+                            ("manual_key_stops_typing", gate::PERSON_KEY, "Press Enter to start (do not click OK), then take your hands off the mouse.\n\nWhen numbers appear in the test window, press Shift once."),
+                            ("manual_click_stops_typing", gate::PERSON_CLICK, "First rest the mouse pointer on the grey part of the test window, without clicking. Then press Enter to start (do not click OK).\n\nKeep the mouse still. When numbers appear, click once without moving it."),
+                            ("manual_move_stops_typing", gate::PERSON_MOVE, "Press Enter to start (do not click OK).\n\nWhen numbers appear, move the mouse a little."),
+                        ];
+                        for (n, (name, want, how)) in tests.iter().enumerate() {
+                            let mut attempts = Vec::new();
+                            let mut passed = None;
+                            for attempt in 1..=3 {
+                                let _ = tools::act(&permits, &notes, tools::Action::SetText(String::new()), None);
+                                let again = if attempt > 1 { format!("Attempt {attempt} of 3. The last attempt: {}\n\n", attempts.last().map(String::as_str).unwrap_or("")) } else { String::new() };
+                                if !ask(&format!("Test {} of 3. {again}EsyPilot will type numbers into its own test window for up to 30 seconds.\n\n{how}\n\nTyping should stop at once.", n + 1)) {
+                                    attempts.push("cancelled".into());
+                                    break;
+                                }
+                                let t = Instant::now();
+                                let (r, c) = input::type_text_with(&permits, &notes, &digits, false, std::time::Duration::from_millis(60));
+                                let secs = t.elapsed().as_secs_f32();
+                                let run = input::LAST_RUN.lock().map(|x| *x).unwrap_or(None);
+                                let field = tools::act(&permits, &notes, tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
+                                let exact = field == digits[..(c.passed as usize).min(digits.len())];
+                                let why = run.map(|x| x.stop).unwrap_or(0);
+                                let right = why & !gate::FROM_PROGRAM == *want; // the person's device may reach Windows through a program (recorded)
+                                let after = run.map(|x| x.typed_after_stop).unwrap_or(u64::MAX);
+                                let ok = right && exact && after <= 1 && (c.passed as usize) < digits.len() && matches!(r, Err(ToolError::PersonActed(_)));
+                                attempts.push(format!("stopped by: {}; after {secs:.1} s with {} of {} characters typed, {after} after the stop; the field holds exactly those: {exact}; typing noticed it {:.1} ms after it; {}; result {r:?}",
+                                    gate::person_words(why).unwrap_or("not by the person"), c.passed, digits.len(), run.and_then(|x| x.reaction_us).unwrap_or(0) as f64 / 1000.0,
+                                    run.map(|x| x.seen.describe()).unwrap_or_default()));
+                                if ok {
+                                    passed = Some(attempt);
+                                    break;
+                                }
                             }
-                            input::LAST_REACTION_US.store(0, Ordering::Relaxed);
-                            let t = Instant::now();
-                            let (r, c) = input::type_text_with(&permits, &notes, &digits, false, std::time::Duration::from_millis(60));
-                            let secs = t.elapsed().as_secs_f32();
-                            let field = tools::act(&permits, &notes, tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
-                            let exact = field == digits[..(c.passed as usize).min(digits.len())];
-                            let want_word = if *want == crate::keyhook::gate::PERSON_KEY { "pressed a key" } else { "clicked" };
-                            let right = matches!(r, Err(ToolError::PersonActed(ref m)) if m.contains(want_word));
-                            let us = input::LAST_REACTION_US.load(Ordering::Relaxed);
-                            checks.push(Check { name, pass: Some(right && exact && c.passed < digits.len() as u64),
-                                detail: format!("stopped after {secs:.1} s with {} of {} characters typed; the field holds exactly those: {exact}; typing noticed the person's input {:.1} ms after it; result {r:?}", c.passed, digits.len(), us as f64 / 1000.0) });
+                            checks.push(Check { name, pass: if attempts.last().is_some_and(|a| a == "cancelled") && passed.is_none() { None } else { Some(passed.is_some()) },
+                                detail: format!("{} of {} attempts; {}", if passed.is_some() { "passed on attempt" } else { "failed all" }, attempts.len(),
+                                    attempts.iter().enumerate().map(|(k, a)| format!("attempt {}: {a}", k + 1)).collect::<Vec<_>>().join(" | ")) });
                         }
                     }
                     Err(e) => checks.push(Check { name: "manual_key_stops_typing", pass: Some(false), detail: format!("the test window could not be read: {e:?}") }),
@@ -597,7 +723,7 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
             }
             Err(e) => checks.push(Check { name: "manual_key_stops_typing", pass: Some(false), detail: e }),
         }
-        let summary: Vec<String> = checks.iter().map(|c| format!("{}: {}", c.name, match c.pass { Some(true) => "passed", Some(false) => "FAILED", None => "skipped" })).collect();
+        let summary: Vec<String> = checks.iter().filter(|c| c.pass.is_some()).map(|c| format!("{}: {}", c.name, if c.pass == Some(true) { "passed" } else { "FAILED" })).collect();
         {
             use ::windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_OK, MB_TOPMOST};
             let t: Vec<u16> = format!("Done. Thank you.\n\n{}", summary.join("\n")).encode_utf16().chain([0]).collect();
@@ -606,6 +732,78 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
         }
         finish(&app, &out, checks, Vec::new());
     });
+}
+
+/// `esypilot.exe --send-input <key|click> <window>`: the automation test's helper, a separate program standing in for
+/// the person or another app. It sends Shift (key) or a left click where the pointer is (click), without EsyPilot's
+/// tag, and only if `window` is in front (key) or under the pointer (click). Exit: 0 sent, 1 bad arguments, 2 the
+/// window was not there, 3 Windows refused the input.
+pub fn send_input(args: &[String]) -> i32 {
+    use ::windows::Win32::UI::Input::KeyboardAndMouse::*;
+    use ::windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, GetForegroundWindow, WindowFromPoint, GA_ROOT};
+    let (Some(kind), Some(w)) = (args.first(), args.get(1).and_then(|a| a.parse::<isize>().ok())) else { return 1 };
+    let root = |h: ::windows::Win32::Foundation::HWND| unsafe { GetAncestor(h, GA_ROOT) }.0 as isize;
+    let inputs: Vec<INPUT> = match kind.as_str() {
+        "key" => {
+            if root(unsafe { GetForegroundWindow() }) != w {
+                return 2;
+            }
+            [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP].map(|f| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_SHIFT, dwFlags: f, ..Default::default() } } }).to_vec()
+        }
+        "click" => {
+            let mut p = ::windows::Win32::Foundation::POINT::default();
+            if unsafe { GetCursorPos(&mut p) }.is_err() || root(unsafe { WindowFromPoint(p) }) != w {
+                return 2;
+            }
+            [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP].map(|f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }).to_vec()
+        }
+        _ => return 1,
+    };
+    if unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) } as usize != inputs.len() {
+        return 3;
+    }
+    0
+}
+
+/// Data isolation (owner, Milestone 2 review): a test mode started without its own data folder, or pointed at the
+/// person's own folder, must refuse before writing anything.
+fn data_isolation(scratch: &std::path::Path, checks: &mut Vec<Check>) {
+    let normal = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("EsyAI").join("EsyPilot");
+    let stamp = |p: &std::path::Path| std::fs::read_dir(p).map(|d| d.flatten().map(|e| (e.file_name(), e.metadata().ok().and_then(|m| m.modified().ok()))).collect::<Vec<_>>()).ok();
+    let before = stamp(&normal);
+    let mut lines = Vec::new();
+    let mut ok = true;
+    for (case, dir) in [("unset", None), ("the person's folder", Some(normal.clone())), ("inside it", Some(normal.join("logs")))] {
+        let out = scratch.join(format!("isolation-{}.json", lines.len()));
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+        cmd.args(["--self-test", &out.to_string_lossy()]);
+        match &dir {
+            Some(d) => { cmd.env("ESYPILOT_DATA_DIR", d); }
+            None => { cmd.env_remove("ESYPILOT_DATA_DIR"); }
+        }
+        let code = match cmd.spawn() {
+            Ok(mut child) => {
+                let end = Instant::now() + std::time::Duration::from_secs(10);
+                loop {
+                    if let Ok(Some(st)) = child.try_wait() {
+                        break st.code();
+                    }
+                    if Instant::now() >= end {
+                        let _ = child.kill(); // this test's own child, which should have refused
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+            Err(_) => None,
+        };
+        let refused = code == Some(5) && !out.exists();
+        ok &= refused;
+        lines.push(format!("{case}: exit {code:?}, refused {refused}"));
+    }
+    let untouched = stamp(&normal) == before;
+    checks.push(Check { name: "tests_refuse_the_persons_data_folder", pass: Some(ok && untouched),
+        detail: format!("{}; the person's folder ({}) unchanged: {untouched}; this run's own folder: {}", lines.join("; "), if before.is_some() { "exists" } else { "absent" }, crate::data_dir().display()) });
 }
 
 fn median_range(t: &[u128]) -> String {

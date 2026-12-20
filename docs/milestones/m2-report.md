@@ -66,12 +66,96 @@ The automation test cannot act as a person: Windows marks its input as synthetic
 
 Each test passes only if typing stopped for that reason ("you pressed a key", "you clicked"), before the end of the text, and the field holds exactly the characters EsyPilot reports. The time between the person's input and typing noticing it is recorded. A dry run, with both prompts cancelled, ran from start to finish and wrote its result file.
 
-**Result: not yet run by the owner.** It will be added here once it has been.
+**Result: both FAILED when the owner ran it on 20 December 2026 at 17:33.** The investigation, the fix and the new tests are in the next section. The test has since been rebuilt and has to be run again.
+
+## Second review fix: the manual interruption test failed
+
+### What the result file and the log show
+
+- Test 1 (press Shift): typing did not stop for the key. It stopped 13.1 s in, with 452 of 2,000 characters typed, for the reason "you clicked". It noticed the click 46.5 ms after it arrived, and the field held exactly the 452 characters.
+- Test 2 (click): typing never stopped. All 2,000 characters were typed in 50 s.
+- The log has only two lines: the keyboard hook installed at 17:33:36, and the self-test finished with 2 failures at 17:34:59. The old code logged nothing about what the hooks saw, so the log cannot settle the cause.
+
+### The six questions
+
+1. **Did the hooks detect the physical key and click?** Mostly not. One click was detected during test 1, so the mouse hook worked at that moment. The Shift press in test 1 and the click in test 2 were never counted.
+2. **Did the hooks tell the person's input from EsyPilot's?** The old rule took an event as the person's only if Windows did not mark it as injected. Input that reaches Windows through software, such as touchpad drivers, key remappers and accessibility tools, is marked as injected, so it was ignored. The old code did not count ignored events, so this cannot be confirmed for the owner's run.
+3. **Did the stop signal reach typing?** Yes, when a stop was raised. Test 1 noticed the click within 46.5 ms and typed nothing more.
+4. **Did typing continue after the physical input?** Yes. In test 1 it continued after the Shift press, and in test 2 it continued to the end.
+5. **Did the test's own message boxes or focus changes interfere?** Possibly. On this PC, keys sent while an EsyPilot window is in front have reached no low-level hook before (D-027, cause never found). Each test also began with a click on OK in EsyPilot's own message box. The new test checks this directly with two calibration steps.
+6. **Why did both fail, and is it the same cause?** Most likely yes: the person's input either never reached the hooks or reached them flagged as injected and was ignored. A third possibility is that Windows silently removed a hook. Windows removes a low-level hook that answers too slowly, without telling the program, and the old code never checked. The old code recorded too little to tell these apart, so the fix closes all three and the new test records which one happens.
+
+### The fix (D-033)
+
+- **Only EsyPilot's own input is exempt.** Every key and mouse event EsyPilot sends carries its own tag. While it types, presses keys or clicks, any other event stops it at once: a key or button going down or up, a pointer move, a wheel turn. This applies whether Windows marks the event as hardware or as sent by a program. The stop message says which: "you pressed or released a key", or "another program sent a key".
+- **The watch is proved all the time (heartbeat).** Every 100 ms EsyPilot sends a pair of tagged probe events through the same input queue as the keyboard and mouse: a key release of an unassigned key, and a pointer move of one pixel and back. Both hooks must answer before the next check, or the operation stops with "EsyPilot could no longer confirm that it sees keyboard and mouse input". The hooks swallow the probes, so no app sees them and the pointer does not move. This tests the real path, unlike a check that only shows EsyPilot can see its own messages.
+- **Refuse before starting.** Before each operation the hooks are put back in place first in Windows' chain of hooks, on a thread with the highest priority. One beat must be answered within 100 ms, or nothing is typed or clicked. Typing also waits until no key or mouse button is held down.
+- **Stop within one character.** The stop is checked before every character and throughout every pause between groups of characters, not only before the next group. Each run records how many characters arrived after the stop.
+- **Diagnostics.** Each typing run logs counts only, never content: the input seen from hardware and from programs by kind, the heartbeats answered, the stop reason, the reaction time and the characters typed after the stop.
+
+What the heartbeat cannot prove: that the person's own keyboard and mouse reach Windows at all. Only the manual test can show that.
+
+### Data isolation
+
+The manual test wrote to the owner's own EsyPilot folder, because nothing set its data folder. Now every test mode (`--self-test`, `--automation-test`, `--interrupt-test`) refuses to start unless `ESYPILOT_DATA_DIR` names a full path outside the owner's folder, and it refuses before anything is written. Unit test `tests_never_use_the_persons_data_folder` checks the rule. Automation check `tests_refuse_the_persons_data_folder` starts the real program three ways (variable unset, the owner's folder, a folder inside it). It confirms each refuses and that the owner's folder is unchanged. The manual test is now started with `scripts\interrupt-test.ps1`, which gives it its own folder.
+
+The folder the failed test created, `%LOCALAPPDATA%\EsyAI\EsyPilot`, did not exist before the test: it was created at 17:33:35.987, the same millisecond as the test's first log line. It holds `esypilot.db` (28,672 bytes, with one permission row for `powershell.exe` and nothing else: no settings, no folder grants) and one log file of 200 bytes. A backup is in `D:\AI Projects\Tools\esypilot\runs\manual-interrupt\backup-of-real-EsyPilot-data\`. Nothing has been deleted.
+
+### New regression tests
+
+A separate program now stands in for the person: `esypilot.exe --send-input <key|click> <window>`. It sends Shift, or a left click where the pointer is, without EsyPilot's tag. It sends only if the test window is in front or under the pointer.
+
+- `keys_stop_on_other_input_key`: the helper presses Shift while EsyPilot types 2,000 characters. Three trials. Typing must stop with "another program sent a key", with at most one character after the stop, and the field must hold exactly what was delivered.
+- `keys_stop_on_other_input_click`: the same with a click on the test window's status line.
+- `watch_lost_stops_typing`: in the middle of typing, the test really removes both hooks, as Windows would. The heartbeat must stop typing within two beats (220 ms). Three trials.
+- `watch_missing_refuses_typing`: with the hooks removed, typing must refuse to start and type nothing; with them back, it must type again.
+- `tests_refuse_the_persons_data_folder`: above.
+
+Results on the final build, three runs in a row (`m2-watch-8` to `-10`):
+
+| Check | Result |
+|---|---|
+| Helper's key stops typing | 9 of 9 trials; at most 1 character after the stop; noticed 0.2 to 4.0 ms after the key (first trial of each run) |
+| Helper's click stops typing | 9 of 9 trials; at most 1 character after the stop; noticed 3.3 to 5.0 ms after the click |
+| Hooks removed mid-typing | 9 of 9 trials stopped, 121 to 174 ms after the removal (limit 220 ms). At the test's fast pace that let 21 to 36 more characters through; at the manual test's pace it is about 8 to 12. |
+| Hooks missing before typing | refused, nothing typed; typing worked again once they were back |
+| Tests refuse the owner's folder | 3 of 3 refused; the owner's folder unchanged |
+| Earlier checks: window change, focus move | 30 of 30 and 9 of 9 clean; the old path still leaks 4 characters in the diagnostic |
+| Whole run | runs 8 and 10: 57 passed, 0 failed, 1 skipped, 2 diagnostics. Run 9: 56 passed, 1 failed (`snapshot_time`, see below) |
+
+- **`snapshot_time` in run 9.** The median was 395 ms against a 300 ms target. Snapshots have been slower in every run since 17:32 (204 to 395 ms, against 92 to 104 ms in the earlier fix runs). The laptop's event log shows it came off mains power at 17:32:43, and every slow run is after that. The change does not touch snapshots, and its hooks do no work outside an operation beyond counting events. This points to power, not the code, but it has not been proved: the check should be repeated on mains.
+- **Milestone 1 self-test:** 16 of 16 passed (`m1-after-watch-a`), on battery.
+- **Unit tests:** 25 passed.
+- **Manual test launcher:** started without its own data folder, it refused with exit code 5 and wrote nothing.
+
+Problems found while building this, all fixed:
+
+- Windows drops mouse events that change nothing (a move of zero, a wheel turn of zero) before the hooks. The first heartbeat used one, was never answered, and EsyPilot refused to type at all. That was safe, but useless. The mouse beat is now a move of one pixel and back.
+- The first beat of an operation is now sent when it starts, so the first check 100 ms later has something to look for.
+- Typing waits up to 0.5 s for the app to move the focus into the chosen field before refusing. One trial had refused because the app had not finished moving it.
+- The focus-move test now checks where the focus really is afterwards. The call that moves it can time out while the app is busy, yet still move it.
+- The tests now empty a field and wait until it reads back empty. Keys still queued from the leak diagnostic had arrived after one clear.
+
+### Manual test, rebuilt
+
+Run it with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "D:\AI Projects\Projects\EsyPilot - Dodo\scripts\interrupt-test.ps1"
+```
+
+- Two calibration steps come first, with nothing typed. They record what the hooks see of the person: Shift and a click with EsyPilot's own box in front, then with the test window in front.
+- Then three tests: press Shift, click, and move the mouse. Each is started with Enter, so no click on a box comes just before it.
+- Each test allows up to three attempts, and every attempt is recorded with what the hooks saw.
+- A test passes only if typing stops for that reason before the end, with at most one character after the stop, and the field holds exactly what was delivered.
 
 ### Status at a glance
 
 | Fixed | Known limitations | Outstanding manual checks |
 |---|---|---|
+| Input the hooks did not count as the person's: anything not tagged as EsyPilot's now stops it, shown with a separate program (D-033) | The heartbeat proves the hooks work, not that the person's devices reach Windows | Rebuilt manual test: key press, click and mouse move stop typing (both earlier tests FAILED) |
+| A hook Windows removes or that stops answering now stops automation within two heartbeats, and typing refuses to start without it | Any mouse movement or key release by the person, even an accidental one, now stops automation. That is by design. | |
+| Tests now refuse to run without their own data folder | | Deleting the folder the failed test created (waits for the owner) |
 | Typing leaking into a window that comes forward (above) | Typing works only where the app accepts characters sent straight to its field. The WinForms fixture does; some modern apps do not. Then EsyPilot stops after 8 characters with a clear message and does not fall back to the shared queue. It needs the field's text to be readable to tell. | Key press stops typing (`--interrupt-test`, test 1) |
 | Typing continuing when the focus moves to another field | Key chords and clicks still go through the shared queue, checked by the hook. In theory one could still land in a window that came forward in that instant. Not seen, but the typing trial above shows the gap exists. | Click stops typing (`--interrupt-test`, test 2) |
 | A fixture read before it had written its ready file (rare test failure, test code only) | Opening a file with its app not run for real; mixed DPI; Recent-list side effects; slight over-redaction (section 5) | Milestone 1: Esc twice with EsyPilot in front; Win+Alt+Space against the Start menu |
@@ -183,11 +267,11 @@ The owner approved plan item 3 ("OK for the tests to open their own Excel instan
 
 ## 7. Decisions
 
-D-030, D-031 and D-032 were accepted with the plan. No new decisions.
+D-030, D-031 and D-032 were accepted with the plan. D-033 (only EsyPilot's own input is exempt; the input watch is proved by a heartbeat) comes from the second review fix and needs the owner's acceptance.
 
 ## Appendix: test inventory
 
-**Automation test** (`esypilot --automation-test <file> [--real-apps]`): 56 checks and 2 diagnostics, 58 entries in its result file (after the review fix; before it, 55 and 1).
+**Automation test** (`esypilot --automation-test <file> [--real-apps]`): 61 checks and 2 diagnostics, 63 entries in its result file (56 and 2 after the first review fix, 55 and 1 before it).
 
 | Area | Checks |
 |---|---|
@@ -199,16 +283,18 @@ D-030, D-031 and D-032 were accepted with the plan. No new decisions.
 | Snapshots (7) | snapshot_has_every_control, snapshot_reads_state_and_text, snapshot_never_reads_passwords, snapshot_ids_in_order, snapshot_time, snapshot_finds_elements_again, snapshot_stale_when_gone |
 | Control tools and gate (12) | tool_set_text_reads_back, tool_refuses_read_only_disabled_password, tool_invoke_verified, tool_toggle_verified, tool_select_verified, tool_expand_collapse_verified, tool_navigate_menu_verified, tool_focus_and_focused_control, tool_read_text, tool_consequential_refused_without_approval, tool_dialog_opens_and_closes, tool_needs_app_permission |
 | Keyboard and mouse (8) | keys_type_unicode_reads_back, keys_chord_then_type, keys_type_line_breaks, keys_refuse_password_and_enter_on_send, keys_no_leak_when_window_changes, keys_no_leak_when_focus_moves, mouse_click_and_pointer_returns, mouse_refuses_consequential (the review fix replaced keys_stop_when_window_changes with the two no-leak checks) |
+| Stopping and the input watch (4) | keys_stop_on_other_input_key, keys_stop_on_other_input_click, watch_lost_stops_typing, watch_missing_refuses_typing |
+| Data isolation (1) | tests_refuse_the_persons_data_folder |
 | OCR (2) | ocr_reads_known_text, ocr_refuses_closed_window |
 | Files (3) | files_search_in_granted_folder, files_refuse_outside_and_programs, files_recent_items_listed |
 | Inspector (2) | inspector_redacts_content, inspector_unknown_target |
 | Real apps, only with `--real-apps` (4) | real_explorer_snapshot, real_explorer_closed_only_its_window, real_excel_snapshot, real_excel_quit_only_its_instance |
 | Diagnostics, no pass or fail (2) | diag_person_input_during_test, diag_leak_without_gate (the old typing path, counted only, to show the root cause) |
 
-With `--real-apps`: 56 pass. Without it (a routine run): the 4 real-app checks are replaced by one `real_apps` entry marked skipped ("not requested"), so 52 pass, 1 skipped, 2 diagnostics.
+With `--real-apps`: 61 pass. Without it (a routine run): the 4 real-app checks are replaced by one `real_apps` entry marked skipped ("not requested"), so 57 pass, 1 skipped, 2 diagnostics.
 
-**Manual interruption test** (`esypilot --interrupt-test <file>`, run by the owner): manual_key_stops_typing, manual_click_stops_typing.
+**Manual interruption test** (`scripts\interrupt-test.ps1`, run by the owner): calibration_with_esypilot_box_in_front and calibration_with_test_window_in_front (records, no pass or fail), manual_key_stops_typing, manual_click_stops_typing, manual_move_stops_typing.
 
 **Milestone 1 self-test** (`esypilot --self-test <file>`): 16 checks and 1 diagnostic (diag_esc_with_esypilot_in_front), unchanged from Milestone 1.
 
-**Unit tests** (`cargo test --offline`): 24.
+**Unit tests** (`cargo test --offline`): 25.

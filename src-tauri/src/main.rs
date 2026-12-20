@@ -59,7 +59,48 @@ pub fn data_dir() -> std::path::PathBuf {
     if let Some(d) = std::env::var_os("ESYPILOT_DATA_DIR") {
         return d.into();
     }
+    normal_data_dir()
+}
+
+/// The person's own EsyPilot folder.
+fn normal_data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA is set on Windows")).join("EsyAI").join("EsyPilot")
+}
+
+/// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
+/// never writes a database, a permission or a log into the person's own folder.
+const TEST_MODES: [&str; 3] = ["--self-test", "--automation-test", "--interrupt-test"];
+
+/// Why `test` cannot be a test's data folder, if it cannot: unset, not a full path, or the person's own folder, inside
+/// it or holding it.
+fn test_data_problem(test: Option<&std::path::Path>, normal: &std::path::Path) -> Option<String> {
+    let Some(test) = test else { return Some("ESYPILOT_DATA_DIR is not set; a test must name its own data folder".into()) };
+    if !test.is_absolute() {
+        return Some(format!("ESYPILOT_DATA_DIR must be a full path, not {}", test.display()));
+    }
+    // Windows paths ignore case; resolve what exists, so a link or a different spelling of the same folder is caught.
+    // A folder not made yet is resolved through its nearest existing parent.
+    let key = |p: &std::path::Path| {
+        let (mut base, mut rest) = (p.to_path_buf(), Vec::new());
+        let mut full = loop {
+            if let Ok(c) = std::fs::canonicalize(&base) {
+                break c;
+            }
+            match (base.file_name().map(|f| f.to_os_string()), base.parent().map(|x| x.to_path_buf())) {
+                (Some(f), Some(parent)) => {
+                    rest.push(f);
+                    base = parent;
+                }
+                _ => break p.to_path_buf(),
+            }
+        };
+        rest.iter().rev().for_each(|f| full.push(f));
+        let s = full.to_string_lossy().to_string();
+        s.strip_prefix("\\\\?\\").unwrap_or(&s).trim_end_matches(['\\', '/']).to_lowercase()
+    };
+    let (t, n) = (key(test), key(normal));
+    let inside = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}\\"));
+    (inside(&t, &n) || inside(&n, &t)).then(|| format!("ESYPILOT_DATA_DIR ({}) is the person's own EsyPilot folder or overlaps it", test.display()))
 }
 
 fn app_state_of(app: &AppHandle) -> AppState {
@@ -380,6 +421,15 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--press-esc") {
         std::process::exit(selftest::press_esc(&args[i + 1..])); // the self-test's key helper; starts nothing else
     }
+    if let Some(i) = args.iter().position(|a| a == "--send-input") {
+        std::process::exit(automation::suite::send_input(&args[i + 1..])); // the automation test's input helper
+    }
+    if TEST_MODES.iter().any(|m| args.iter().any(|a| a == m)) {
+        if let Some(why) = test_data_problem(std::env::var_os("ESYPILOT_DATA_DIR").map(std::path::PathBuf::from).as_deref(), &normal_data_dir()) {
+            eprintln!("EsyPilot test refused: {why}");
+            std::process::exit(5); // before anything is written
+        }
+    }
     if let Some(i) = args.iter().position(|a| a == "--inspect") {
         std::process::exit(automation::inspect::run(&args[i + 1..])); // the developer inspector (D-030); starts nothing else
     }
@@ -469,6 +519,22 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tests_never_use_the_persons_data_folder() {
+        let normal = std::env::temp_dir().join("esypilot-normal-test");
+        std::fs::create_dir_all(&normal).unwrap();
+        let p = super::test_data_problem;
+        assert!(p(None, &normal).is_some(), "unset");
+        assert!(p(Some(std::path::Path::new("relative\\data")), &normal).is_some(), "relative");
+        assert!(p(Some(&normal), &normal).is_some(), "the same folder");
+        let upper = std::path::PathBuf::from(normal.to_string_lossy().to_uppercase());
+        assert!(p(Some(&upper), &normal).is_some(), "the same folder, other case");
+        assert!(p(Some(&normal.join("logs")), &normal).is_some(), "inside it");
+        assert!(p(Some(normal.parent().unwrap()), &normal).is_some(), "holding it");
+        assert!(p(Some(&std::env::temp_dir().join("esypilot-normal-test-run")), &normal).is_none(), "a sibling with a longer name is fine");
+        assert!(p(Some(&std::env::temp_dir().join("esypilot-test-data")), &normal).is_none());
+    }
+
     #[test]
     fn shortcuts_need_ctrl_alt_or_win() {
         assert!(super::valid_shortcut("Win+Alt+Space").is_some());

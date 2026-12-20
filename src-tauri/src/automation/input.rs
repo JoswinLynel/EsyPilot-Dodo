@@ -30,7 +30,7 @@ fn thread_of(h: windows::Win32::Foundation::HWND) -> u32 {
 }
 
 fn open_gate(window: windows::Win32::Foundation::HWND, focus: bool, observe: bool) -> Result<gate::Session, ToolError> {
-    gate::begin(window, thread_of(window), focus, observe).map_err(|e| ToolError::Failed(format!("{e}, so EsyPilot does not type or click")))
+    gate::begin(window, thread_of(window), focus, observe).map_err(|e| ToolError::CannotWatch(format!("{e}, so it does not type or click")))
 }
 
 /// The error for a session the gate stopped, or None.
@@ -40,9 +40,8 @@ fn stopped(why: u8, c: gate::Counts, total: usize) -> Option<ToolError> {
         gate::TARGET_LEFT => Some(ToolError::ForegroundChanged(format!("another window came to the front, so EsyPilot stopped: {tail}"))),
         gate::NO_FOREGROUND => Some(ToolError::ForegroundChanged(format!("Windows was switching windows, so EsyPilot stopped: {tail}"))),
         gate::FOCUS_MOVED => Some(ToolError::ForegroundChanged(format!("the focus moved to another control, so EsyPilot stopped: {tail}"))),
-        gate::PERSON_KEY => Some(ToolError::PersonActed(format!("you pressed a key, so EsyPilot stopped: {tail}"))),
-        gate::PERSON_CLICK => Some(ToolError::PersonActed(format!("you clicked, so EsyPilot stopped: {tail}"))),
-        _ => None,
+        gate::WATCH_LOST => Some(ToolError::CannotWatch(format!("EsyPilot could no longer confirm that it sees keyboard and mouse input, so it stopped: {tail}"))),
+        w => gate::person_words(w).map(|p| ToolError::PersonActed(format!("{p}, so EsyPilot stopped: {tail}"))),
     }
 }
 
@@ -54,11 +53,12 @@ fn send(inputs: &[INPUT]) -> Result<(), ToolError> {
     Ok(())
 }
 
-/// Waits until the person has let go of Ctrl, Alt, Shift and Win, so they cannot change the keys sent (EsyType).
-fn modifiers_released(max: Duration) -> bool {
+/// Waits until no key or mouse button is held down. A held modifier would change the keys sent (EsyType), and any key
+/// or button released once EsyPilot has started counts as the person acting (D-033), so it starts with nothing held.
+fn keys_released(max: Duration) -> bool {
     let deadline = Instant::now() + max;
     loop {
-        let held = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0);
+        let held = (1..=0xFEi32).any(|k| unsafe { GetAsyncKeyState(k) } as u16 & 0x8000 != 0);
         if !held {
             return true;
         }
@@ -142,8 +142,8 @@ fn prepare(permits: &Permits, sel: &Selector, kind: Kind, focus: bool) -> Result
         let s = sel.clone();
         let _ = uia::call(Duration::from_secs(3), move |u| unsafe { snapshot::find_again(u, &s).map(|(e, _)| { let _ = e.SetFocus(); }) });
     }
-    if !modifiers_released(Duration::from_millis(1500)) {
-        return Err(ToolError::ForegroundChanged("a modifier key is held down; nothing was sent".into()));
+    if !keys_released(Duration::from_millis(1500)) {
+        return Err(ToolError::PersonActed("a key or mouse button is held down, so nothing was sent".into()));
     }
     Ok(rect)
 }
@@ -195,20 +195,29 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
     }
     let window = wins::hwnd(sel.hwnd);
     let thread = thread_of(window);
-    // The field that has the focus must be the chosen element's own window, or the window hosting it.
-    let field = wins::hwnd(gate::focus_of(thread));
+    // The field that has the focus must be the chosen element's own window, or the window hosting it. The app may take a
+    // moment to move the focus there after it was asked to.
     let s = sel.clone();
     let own = uia::call(Duration::from_secs(3), move |u| unsafe { snapshot::find_again(u, &s).map(|(e, _)| e.CurrentNativeWindowHandle().map(|h| h.0 as isize).unwrap_or(0)) }).unwrap_or(0);
-    let root = unsafe { windows::Win32::UI::WindowsAndMessaging::GetAncestor(field, windows::Win32::UI::WindowsAndMessaging::GA_ROOT) };
-    if field.0.is_null() || root != window || (own != 0 && own != field.0 as isize) {
+    let in_field = |f: windows::Win32::Foundation::HWND| !f.0.is_null()
+        && unsafe { windows::Win32::UI::WindowsAndMessaging::GetAncestor(f, windows::Win32::UI::WindowsAndMessaging::GA_ROOT) } == window
+        && (own == 0 || own == f.0 as isize);
+    let settle_until = Instant::now() + Duration::from_millis(500);
+    let mut field = wins::hwnd(gate::focus_of(thread));
+    while !in_field(field) && Instant::now() < settle_until {
+        std::thread::sleep(Duration::from_millis(10));
+        field = wins::hwnd(gate::focus_of(thread));
+    }
+    if !in_field(field) {
         return (Err(ToolError::Failed("the focus is not in the chosen field, so nothing was typed".into())), none);
     }
     if is_password_edit(field) {
         return (Err(ToolError::PasswordField("EsyPilot never types into or reads password fields".into())), none);
     }
     LAST_OTHER_FG.store(0, Ordering::Relaxed);
-    let session = tryq!(open_gate(window, false, false)); // the person's keys and clicks stop typing at once
-    let person = PERSON.load(Ordering::Relaxed);
+    // Any input that is not EsyPilot's own stops typing at once, and the hooks' heartbeat is checked throughout.
+    let session = tryq!(open_gate(window, false, false));
+    let seen_before = gate::seen();
     tools::emit(ActionEvent::Started { rect, kind: "Type".into() });
     let units: Vec<u16> = text.encode_utf16().filter(|&u| u != 0x0D).map(|u| if u == 0x0A { 0x0D } else { u }).collect();
     let before = read_back(sel);
@@ -219,7 +228,6 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
         let mid_pair = k > 0 && (0xD800..0xDC00).contains(&units[k - 1]);
         if !mid_pair {
             let why = match session.stopped() {
-                0 if PERSON.load(Ordering::Relaxed) != person => gate::PERSON_KEY,
                 0 if front().0.is_null() => gate::NO_FOREGROUND,
                 0 if front() != window => {
                     LAST_OTHER_FG.store(unsafe { GetForegroundWindow() }.0 as isize, Ordering::Relaxed);
@@ -240,6 +248,7 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
             return (Err(e), c);
         }
         typed += 1;
+        session.typed(typed as u64);
         if typed == 8 && units.len() > 8 && read_back(sel) == before {
             drop(session);
             tools::emit(ActionEvent::Finished { ok: false, verified: false });
@@ -247,10 +256,12 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
                 gate::Counts { passed: typed as u64, held: 0, elsewhere: 0 });
         }
         if typed % CHUNK == 0 {
-            std::thread::sleep(pace);
+            session.pause(pace); // the gate is checked throughout the pause, not only before the next character
         }
     }
-    LAST_REACTION_US.store(session.reaction_us().unwrap_or(0), Ordering::Relaxed);
+    let run = LastRun { stop: stop.unwrap_or(0), stop_at_us: session.stop_at_us(), reaction_us: session.reaction_us(), typed_after_stop: session.typed_after_stop(), seen: gate::seen().since(&seen_before), since_last_call_ms: gate::since_last_call_ms() };
+    info!("typing: {} of {} characters; stop {}; reaction {:?} us; {} after the stop; {}", typed, units.len(), run.stop, run.reaction_us, run.typed_after_stop, run.seen.describe());
+    *LAST_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(run);
     drop(session);
     let counts = gate::Counts { passed: typed as u64, held: (units.len() - typed) as u64, elsewhere: 0 };
     let r = match stop.and_then(|w| stopped(w, counts, units.len())) {
@@ -264,8 +275,23 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
     (r.map(|_| Done { verified, observed, method: "characters to the field", found_by: snapshot::FoundBy::RuntimeId, risk: tools::Risk::Reversible }), counts)
 }
 
-/// Microseconds between the person's key or click and typing noticing it, for the last stopped `type_text` (0 if none).
-pub static LAST_REACTION_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// What the gate saw during the last `type_text` (counts only), for the log and the tests.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct LastRun {
+    /// Why typing stopped (`gate` reason), 0 if it finished.
+    pub stop: u8,
+    /// When the gate stopped, on `gate::now_us`'s clock (0 if it did not).
+    pub stop_at_us: u64,
+    /// Microseconds from the gate stopping to typing noticing it.
+    pub reaction_us: Option<u64>,
+    /// Characters delivered after the gate stopped (the one already on its way, at most).
+    pub typed_after_stop: u64,
+    /// Input that was not EsyPilot's, and heartbeats answered, during the typing.
+    pub seen: gate::Seen,
+    /// Milliseconds since each hook was last called, when typing ended: [keyboard, mouse].
+    pub since_last_call_ms: [u64; 2],
+}
+pub static LAST_RUN: std::sync::Mutex<Option<LastRun>> = std::sync::Mutex::new(None);
 
 /// The window that was in front when the last `type_text` stopped because the target left the front (diagnostic).
 pub static LAST_OTHER_FG: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
