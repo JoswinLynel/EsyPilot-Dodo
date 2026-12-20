@@ -62,7 +62,7 @@ fn start_menu() -> windows::core::Result<Vec<App>> {
     }
 }
 
-fn app_paths() -> Vec<App> {
+pub fn app_paths() -> Vec<App> {
     let mut out = Vec::new();
     for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         let mut key = HKEY::default();

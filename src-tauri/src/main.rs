@@ -380,6 +380,9 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--press-esc") {
         std::process::exit(selftest::press_esc(&args[i + 1..])); // the self-test's key helper; starts nothing else
     }
+    if let Some(i) = args.iter().position(|a| a == "--inspect") {
+        std::process::exit(automation::inspect::run(&args[i + 1..])); // the developer inspector (D-030); starts nothing else
+    }
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     logs::init(dir.join("logs"));

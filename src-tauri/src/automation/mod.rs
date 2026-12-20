@@ -3,6 +3,7 @@
 pub mod files;
 pub mod fixture;
 pub mod input;
+pub mod inspect;
 pub mod ocr;
 pub mod suite;
 pub mod snapshot;

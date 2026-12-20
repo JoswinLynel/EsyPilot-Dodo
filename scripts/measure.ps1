@@ -1,8 +1,9 @@
-# Runs the self-test of a built esypilot.exe and samples its CPU and memory once a second, including its WebView2
+﻿# Runs the self-test of a built esypilot.exe and samples its CPU and memory once a second, including its WebView2
 # processes (every process started by EsyPilot, and theirs). Uses a scratch data folder, so the person's own settings
 # are never touched. Usage: powershell -File scripts\measure.ps1 -Exe <path to esypilot.exe> -Out <folder>
-# -Mode automation-test runs the Milestone 2 automation checks instead of the Milestone 1 self-test.
-param([Parameter(Mandatory)] [string] $Exe, [Parameter(Mandatory)] [string] $Out, [ValidateSet('self-test', 'automation-test')] [string] $Mode = 'self-test')
+# -Mode automation-test runs the Milestone 2 automation checks instead of the Milestone 1 self-test; add -RealApps for
+# the step 9 checks on real File Explorer and Excel (owner's OK, 20 December 2026).
+param([Parameter(Mandatory)] [string] $Exe, [Parameter(Mandatory)] [string] $Out, [ValidateSet('self-test', 'automation-test')] [string] $Mode = 'self-test', [switch] $RealApps)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $data = Join-Path $Out 'data'
@@ -12,7 +13,9 @@ $result = Join-Path $Out 'selftest.json'
 $csv = Join-Path $Out 'samples.csv'
 $cores = [Environment]::ProcessorCount
 
-$app = Start-Process -FilePath $Exe -ArgumentList @("--$Mode", "`"$result`"") -PassThru
+$argv = @("--$Mode", "`"$result`"")
+if ($RealApps) { $argv += '--real-apps' } # Milestone 2 step 9: the test opens its own File Explorer window and Excel instance
+$app = Start-Process -FilePath $Exe -ArgumentList $argv -PassThru
 "unix_ms,cpu_pct_of_machine,working_set_mb,private_mb,processes" | Set-Content -Encoding ascii $csv
 $last = @{}
 $lastTime = Get-Date

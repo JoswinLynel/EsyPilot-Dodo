@@ -13,6 +13,8 @@
 - Step 6: control tools (set text, press, switch, select, expand, focus, read, menus) that read back what they did; a risk check in English, French and German that refuses sending, deleting and paying until an approval card exists (Milestone 4); app and folder grants, default deny.
 - Step 7: keyboard and mouse fallbacks that type only into the window in front and stop when another window comes forward or the person presses a key or clicks; the pointer is put back after a click.
 - Step 8: reading a window's text with Windows OCR (that window only, on this PC); finding files and Recent items in granted folders only, and refusing to open programs and scripts.
+- The developer inspector, `esypilot --inspect <process id | app id> <out.json>` (D-030, D-031): a snapshot of one window with content redacted, its words masked wherever labels or automation ids repeat them. It starts nothing else of EsyPilot.
+- Step 9 (owner's OK): read-only checks on real File Explorer and Excel, run with `measure.ps1 -Mode automation-test -RealApps`. The test opens its own Explorer window on its own folder and its own Excel instance on its own file, and closes only those.
 
 ### Milestone 1: desktop foundation (20 December 2026)
 

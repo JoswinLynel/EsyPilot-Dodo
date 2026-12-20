@@ -428,6 +428,180 @@ pub fn run(app: AppHandle, out: PathBuf) {
             Err(e) => add!("files_recent_items_listed", Some(false), format!("{e:?}")),
         }
 
+        // The developer inspector (D-030, D-031), run as its own process like a developer would, on the test's own window.
+        match Fixture::start(&scratch) {
+            Ok(fx) => {
+                let file = scratch.join("inspect-fixture.json");
+                let exe = std::env::current_exe().unwrap_or_default();
+                let t = Instant::now();
+                let code = std::process::Command::new(&exe).arg("--inspect").arg(fx.pid.to_string()).arg(&file).arg("2").status().ok().and_then(|s| s.code());
+                let ms = t.elapsed().as_millis();
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                let nodes = v["snapshot"]["nodes"].as_array().cloned().unwrap_or_default();
+                let node = |aid: &str| nodes.iter().find(|n| n["automation_id"] == aid).cloned().unwrap_or_default();
+                let leaks: Vec<&str> = ["cannot be changed", "fixture-secret", "esypilot-fixture", "Yellow"].into_iter().filter(|t| text.contains(t)).collect();
+                let ok = code == Some(0) && v["redacted"] == true && node("apply")["name"] == "Apply" && node("fixed")["value"] == "[text, 27 chars]"
+                    && nodes.first().is_some_and(|n| n["name"].as_str().is_some_and(|t| t.starts_with("[text,"))) && leaks.is_empty();
+                add!("inspector_redacts_content", Some(ok), format!("exit {code:?} in {ms} ms, {} nodes; Apply button named {}; read-only box {}; title {}; content found in the file: {leaks:?}",
+                    nodes.len(), node("apply")["name"], node("fixed")["value"], nodes.first().map(|n| n["name"].clone()).unwrap_or_default()));
+                let none = scratch.join("inspect-none.json");
+                let code = std::process::Command::new(&exe).args(["--inspect", "NoSuch.App_0000!App"]).arg(&none).status().ok().and_then(|s| s.code());
+                let err = std::fs::read_to_string(&none).unwrap_or_default();
+                add!("inspector_unknown_target", Some(code == Some(1) && err.contains("NotFound")), format!("exit {code:?}: {}", err.split_whitespace().collect::<Vec<_>>().join(" ")));
+                fx.close();
+            }
+            Err(e) => add!("inspector_redacts_content", Some(false), e),
+        }
+
+        // Step 9 (owner's OK, 20 December 2026): real apps, read only. The test opens its own File Explorer window on its
+        // own folder and its own Excel instance on its own file, snapshots them and closes only what it opened.
+        if std::env::args().any(|a| a == "--real-apps") {
+            real_apps(&scratch, &mut checks);
+        } else {
+            add!("real_apps", None, "not requested (add --real-apps / measure.ps1 -RealApps)".to_string());
+        }
+
         finish(&app, &out, checks, Vec::new());
     });
+}
+
+fn median_range(t: &[u128]) -> String {
+    let mut v = t.to_vec();
+    v.sort();
+    format!("median {} ms (range {} to {})", v.get(v.len() / 2).copied().unwrap_or(0), v.first().copied().unwrap_or(0), v.last().copied().unwrap_or(0))
+}
+
+/// Snapshots `hwnd` `n` times; the last snapshot (unredacted, for the checks) and the timings.
+fn snaps(hwnd: isize, n: usize) -> Result<(snapshot::Snapshot, Vec<u128>), ToolError> {
+    let mut times = Vec::new();
+    let mut last = None;
+    for _ in 0..n {
+        let s = uia::call(std::time::Duration::from_secs(10), move |u| snapshot::take(u, hwnd))?;
+        times.push(s.ms);
+        last = Some(s);
+    }
+    Ok((last.expect("n > 0"), times))
+}
+
+/// Writes the redacted snapshot to the run folder (D-031: real-app snapshots stay out of the repository).
+fn keep_redacted(scratch: &std::path::Path, name: &str, s: &snapshot::Snapshot) {
+    let mut r = s.clone();
+    super::inspect::redact(&mut r);
+    let _ = std::fs::write(scratch.join(name), serde_json::to_string_pretty(&r).unwrap_or_default());
+}
+
+fn close_window(h: isize, within: std::time::Duration) -> bool {
+    use ::windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
+    let w = windows::hwnd(h);
+    let _ = unsafe { PostMessageW(Some(w), WM_CLOSE, Default::default(), Default::default()) };
+    let end = Instant::now() + within;
+    while Instant::now() < end {
+        if !unsafe { IsWindow(Some(w)) }.as_bool() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
+fn real_apps(scratch: &std::path::Path, checks: &mut Vec<Check>) {
+    use std::time::Duration;
+    let mut add = |name: &'static str, pass: Option<bool>, detail: String| {
+        info!("automation-test {name}: {pass:?} {detail}");
+        checks.push(Check { name, pass, detail });
+    };
+
+    // File Explorer: a new window on the test's own folder.
+    let folder = scratch.join("explorer-test");
+    let names = ["Q3 report.txt", "notes.md", "prices.csv"];
+    let made = std::fs::create_dir_all(&folder).is_ok() && names.iter().all(|n| std::fs::write(folder.join(n), "EsyPilot automation test").is_ok());
+    let cabinet = |w: &windows::WindowInfo| w.class == "CabinetWClass";
+    let before: Vec<isize> = windows::list().iter().filter(|w| cabinet(w)).map(|w| w.hwnd).collect();
+    let shells = apps::running("explorer.exe");
+    let started = made && std::process::Command::new("explorer.exe").arg(&folder).spawn().is_ok();
+    let mut mine = None;
+    let end = Instant::now() + Duration::from_secs(15);
+    while started && Instant::now() < end && mine.is_none() {
+        mine = windows::list().into_iter().find(|w| cabinet(w) && !before.contains(&w.hwnd));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    match mine {
+        Some(w) => {
+            std::thread::sleep(Duration::from_millis(1500)); // the item list fills in after the window appears
+            match snaps(w.hwnd, 5) {
+                Ok((s, times)) => {
+                    // Explorer hides the extensions of known file types unless the person has chosen to show them.
+                    let stem = |n: &str| n.rsplit_once('.').map_or(n, |(a, _)| a).to_string();
+                    let listed: Vec<&str> = names.iter().copied().filter(|n| s.nodes.iter().any(|x| x.role == "list item" && (x.name == *n || x.name == stem(n)))).collect();
+                    let mut sorted = times.clone();
+                    sorted.sort();
+                    keep_redacted(scratch, "explorer-snapshot.json", &s);
+                    add("real_explorer_snapshot", Some(listed.len() == names.len() && sorted[sorted.len() / 2] < 1000),
+                        format!("{} of {} elements kept{}; test files listed {listed:?}; {} (target under 1 s)", s.nodes.len(), s.seen, if s.truncated { ", cut at the limit" } else { "" }, median_range(&times)));
+                }
+                Err(e) => add("real_explorer_snapshot", Some(false), format!("{e:?}")),
+            }
+            let closed = close_window(w.hwnd, Duration::from_secs(5));
+            let after = apps::running("explorer.exe");
+            let others_open = before.iter().all(|h| unsafe { ::windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(windows::hwnd(*h))) }.as_bool());
+            add("real_explorer_closed_only_its_window", Some(closed && shells.iter().all(|p| after.contains(p)) && others_open),
+                format!("its window closed: {closed}; the shell still running: {}; the {} Explorer windows open before are still open: {others_open}", shells.iter().all(|p| after.contains(p)), before.len()));
+        }
+        None => add("real_explorer_snapshot", Some(false), "no new File Explorer window appeared (it may have opened as a tab in an existing window, which the test leaves alone)".into()),
+    }
+
+    // Excel: its own instance (/x), the test's own file, read only (/r).
+    let Some(excel) = apps::app_paths().into_iter().find(|a| a.name.eq_ignore_ascii_case("excel")) else {
+        add("real_excel_snapshot", None, "Excel is not installed".into());
+        return;
+    };
+    let csv = scratch.join("excel-test.csv");
+    let _ = std::fs::write(&csv, "Item,Amount\r\nPaper,12\r\nInk,30\r\n");
+    let others = apps::running("excel.exe");
+    let mut child = match std::process::Command::new(&excel.id).args(["/x", "/r"]).arg(&csv).spawn() {
+        Ok(c) => c,
+        Err(e) => return add("real_excel_snapshot", Some(false), format!("Excel did not start: {e}")),
+    };
+    let pid = child.id();
+    let t = Instant::now();
+    let mut main = None;
+    while t.elapsed() < Duration::from_secs(45) && main.is_none() {
+        main = windows::of_process(pid).into_iter().find(|w| w.class == "XLMAIN");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let shown_ms = t.elapsed().as_millis();
+    match &main {
+        Some(w) => {
+            std::thread::sleep(Duration::from_millis(2000)); // the ribbon and the sheet finish loading
+            match snaps(w.hwnd, 3) {
+                Ok((s, times)) => {
+                    let ribbon = s.nodes.iter().any(|n| n.role == "tab item" && n.name == "Home");
+                    let cell = s.nodes.iter().any(|n| n.name.contains("Paper") || n.value.as_deref().is_some_and(|v| v.contains("Paper")));
+                    keep_redacted(scratch, "excel-snapshot.json", &s);
+                    add("real_excel_snapshot", Some(ribbon && w.pid == pid),
+                        format!("window in {shown_ms} ms; {} of {} elements kept{}; ribbon Home tab found: {ribbon}; a cell of the test file in the snapshot: {cell}; {}",
+                            s.nodes.len(), s.seen, if s.truncated { ", cut at the limit" } else { "" }, median_range(&times)));
+                }
+                Err(e) => add("real_excel_snapshot", Some(false), format!("{e:?}")),
+            }
+        }
+        None => add("real_excel_snapshot", Some(false), format!("no Excel window for process {pid} within 45 s")),
+    }
+    // Quit only this instance: close its window, then wait; force only this process if it does not end.
+    let closed = main.as_ref().is_some_and(|w| close_window(w.hwnd, Duration::from_secs(10)));
+    let mut ended = false;
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            ended = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let forced = !ended && child.kill().is_ok();
+    let _ = child.wait();
+    let after = apps::running("excel.exe");
+    add("real_excel_quit_only_its_instance", Some(closed && ended && others.iter().all(|p| after.contains(p))),
+        format!("window closed: {closed}; process ended by itself: {ended}{}; Excel processes running before (left alone): {}", if forced { " (ended by the test, its own process only)" } else { "" }, others.len()));
 }
