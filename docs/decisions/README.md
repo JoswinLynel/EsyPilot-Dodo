@@ -31,8 +31,11 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-025 | Dodo's panel is part of the Dodo window and takes focus only while open | Accepted |
 | D-026 | EsyPilot's own look: white and moss green, glass only where it floats | Accepted (owner, 20 Dec) |
 | D-027 | Esc twice is tested with keys from another process and window | Accepted; one manual check open |
-| D-028 | Win+Alt+Space by default; the shortcut is the person's to change, and never silently dead | Proposed (owner asked, 20 Dec) |
-| D-029 | Memory: baseline recorded, GPU-off rendering measured and deferred | Proposed |
+| D-028 | Win+Alt+Space by default; the shortcut is the person's to change, and never silently dead | Accepted (owner, with Milestone 1, 20 Dec) |
+| D-029 | Memory: baseline recorded, GPU-off rendering measured and deferred | Accepted (owner, with Milestone 1, 20 Dec) |
+| D-030 | Milestone 2's engine is reachable only from the self-test and the developer inspector | Accepted (owner, 20 Dec) |
+| D-031 | The inspector hides content text by default; real-app snapshots stay out of the repository | Accepted (owner, 20 Dec) |
+| D-032 | File tools find and open only, until folder grants have screens | Accepted (owner, 20 Dec) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -166,3 +169,15 @@ Not done: picking another default automatically when the default is taken. That 
 The 531 MB idle figure in the first Milestone 1 report was the working sets of EsyPilot's eight processes added together. That counts memory the WebView2 processes share several times. Private working set, the measure Task Manager shows, was 175 MB with the main window open and 161 MB with it closed. The WebView2 GPU process is the largest single part, at about 104 MB.
 
 Measured on this PC: `--disable-gpu` brings the private working set to 99 MB (86 MB with the main window closed), with all checks passing, identical pictures and CPU within noise. One renderer for both windows (`--renderer-process-limit=1`) saves about 10 MB and couples the windows; not worth it. GPU-off is deferred rather than adopted. Software rendering moves the glass blur and every animation onto the CPU, and Milestone 1 has no real workload to measure that against. Decide in Milestone 4, when tasks, the step list and speech can be measured both ways. It is one line (`additional_browser_args` on both windows), or the `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` environment variable for a trial.
+
+## D-030 Milestone 2's engine is reachable only from the self-test and the developer inspector (owner, 20 Dec 2026)
+
+Choice: in Milestone 2 the automation engine runs only through `--automation-test` and `--inspect`, command-line modes that the main window and Dodo cannot reach. No page offers tasks. Alternatives: a hidden developer page in the main window (easier to show, but a user-facing path to an engine with no approvals yet). Why: the approval card and the agent arrive in Milestone 4; until then nothing a person can press should drive other apps. See the [Milestone 2 plan](../milestones/m2-plan.md#4-how-the-engine-is-exercised-without-a-model).
+
+## D-031 The inspector hides content text by default (owner, 20 Dec 2026)
+
+Choice: `--inspect` keeps control labels, automation ids, control types and patterns, and replaces content text (subjects, senders, cell values, file names) with its length. Snapshots of real apps are written under `D:\AI Projects\Tools\esypilot\runs\` and never committed. Alternatives: full snapshots, deleted after the study (easy to forget, and they would hold the owner's mail). Why: the Outlook study needs the structure, not the owner's content.
+
+## D-032 File tools find and open only, until folder grants have screens (owner, 20 Dec 2026)
+
+Choice: Milestone 2 builds `search_files`, `recent_files` and `open_file`. Copy, move and rename wait for Milestone 4, when the person can grant folders on screen. Alternatives: build them now behind a test-only grant. Why: overwriting and moving outside permitted folders are consequential (R2), and Milestone 2 has no approvals.
