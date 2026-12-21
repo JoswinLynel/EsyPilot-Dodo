@@ -638,6 +638,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
             add!("real_apps", None, "not requested (add --real-apps / measure.ps1 -RealApps)".to_string());
         }
 
+        diagnostic_witnesses(&scratch, &mut checks);
         data_isolation(&scratch, &mut checks);
 
         finish(&app, &out, checks, Vec::new());
@@ -649,6 +650,11 @@ pub fn run(app: AppHandle, out: PathBuf) {
 /// data folder. Two calibration steps first record what the hooks see of the person with nothing being typed: with
 /// EsyPilot's own message box in front (decision D-027), then with the test window in front. Then three tests, each with
 /// up to three attempts; every attempt is recorded. Nothing is typed anywhere but the test window. Writes results, quits.
+/// The input diagnostic (owner, 21 December 2026) adds, without changing the tests or their criteria: the devices
+/// Windows reports, the input programs running, the touchpad setting, an automatic hook-order check, five watching
+/// stages with nothing typed (heartbeat off, on, and in parts; the external mouse), and for every calibration, stage
+/// and attempt a timeline from the hooks, Raw Input, Windows' key state and the test window itself, written to
+/// `diagnostic.json` beside the results.
 pub fn interrupt(app: AppHandle, out: PathBuf) {
     use crate::keyhook::gate;
     std::thread::spawn(move || {
@@ -667,7 +673,15 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
             (unsafe { MessageBoxW(None, ::windows::core::PCWSTR(t.as_ptr()), ::windows::core::PCWSTR(c.as_ptr()), MB_OKCANCEL | MB_TOPMOST | MB_SETFOREGROUND) }) == IDOK
         };
         let digits: String = "0123456789".repeat(200);
-        match Fixture::start(&scratch) {
+        let witness = scratch.join("test-window-input.csv");
+        let mut diag: Vec<serde_json::Value> = Vec::new();
+        let mut record = |name: &str, evs: Vec<gate::Ev>| -> String {
+            let s = super::diagnose::summary(&evs);
+            diag.push(serde_json::json!({ "name": name, "summary": s, "events": evs }));
+            s
+        };
+        let mut about = serde_json::json!({});
+        match Fixture::start_with(&scratch, Some(&witness)) {
             Ok(fx) => {
                 let h = fx.hwnd.0 as isize;
                 match uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)) {
@@ -680,21 +694,74 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                         let _ = unsafe { ::windows::Win32::System::Power::GetSystemPowerStatus(&mut power) };
                         checks.push(Check { name: "environment", pass: None, detail: format!("EsyPilot elevated {own}; test window elevated {fixture}; on mains power {}; Raw Input watch registered {}",
                             match power.ACLineStatus { 1 => "yes", 0 => "no", _ => "unknown" }, crate::keyhook::gate::raw_ready()) });
+                        // The input diagnostic: what Windows reports, what else is running, and the hook-order check.
+                        let devices = gate::devices();
+                        let reg = gate::raw_registered();
+                        checks.push(Check { name: "input_devices", pass: None, detail: format!("Raw Input delivered to EsyPilot: keyboard {}, mouse {}; devices: {}", reg.0, reg.1,
+                            devices.iter().map(|d| format!("{} {} ({:#x})", d.kind, d.name, d.handle)).collect::<Vec<_>>().join("; ")) });
+                        let software = super::diagnose::input_software();
+                        checks.push(Check { name: "input_programs_running", pass: None, detail: software.clone() });
+                        let touchpad = super::diagnose::touchpad_settings();
+                        checks.push(Check { name: "touchpad_settings", pass: None, detail: touchpad.clone() });
+                        apps::focus_window(fx.hwnd); // keys reach no keyboard hook while an EsyPilot window is in front (D-027)
+                        let order = super::diagnose::hook_order_check(&scratch);
+                        checks.push(Check { name: "hook_order_check", pass: None, detail: order.clone() });
+                        about = serde_json::json!({ "devices": devices, "raw_input_registered": [reg.0, reg.1], "input_programs": software, "touchpad": touchpad, "hook_order_check": order });
                         // Calibration 1: EsyPilot's own window in front.
                         let before = gate::seen();
+                        let watch = super::diagnose::Watch::start(Some(&witness));
                         let go = ask("Calibration 1 of 2: nothing is typed.\n\nWhile this box is open, press the Shift key once. Then click OK with the mouse.");
                         let c1 = gate::seen().since(&before);
-                        checks.push(Check { name: "calibration_with_esypilot_box_in_front", pass: None, detail: if go { c1.describe() } else { "cancelled".into() } });
+                        let t = record("calibration_with_esypilot_box_in_front", watch.finish());
+                        checks.push(Check { name: "calibration_with_esypilot_box_in_front", pass: None, detail: if go { format!("{}; watchers answering a heartbeat afterwards: {}; timeline: {t}", c1.describe(), super::diagnose::alive()) } else { "cancelled".into() } });
                         // Calibration 2: the test window in front, nothing typed.
                         if ask("Calibration 2 of 2: nothing is typed.\n\nWhen you press OK, the test window comes to the front for 8 seconds. In that time press Shift once, then click once on its grey area.") {
                             apps::focus_window(fx.hwnd);
                             let before = gate::seen();
+                            let watch = super::diagnose::Watch::start(Some(&witness));
                             std::thread::sleep(std::time::Duration::from_secs(8));
                             let fi = super::windows::info(super::windows::hwnd(unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize));
-                            checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: format!("{}; ms since each hook was last called (keyboard, mouse): {:?}; in front at the end: {} (elevated {})",
-                                gate::seen().since(&before).describe(), gate::since_last_call_ms(), std::path::Path::new(&fi.image).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(), fi.elevated) });
+                            let t = record("calibration_with_test_window_in_front", watch.finish());
+                            checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: format!("{}; ms since each hook was last called (keyboard, mouse): {:?}; watchers answering a heartbeat afterwards: {}; in front at the end: {} (elevated {}); timeline: {t}",
+                                gate::seen().since(&before).describe(), gate::since_last_call_ms(), super::diagnose::alive(), std::path::Path::new(&fi.image).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(), fi.elevated) });
                         } else {
                             checks.push(Check { name: "calibration_with_test_window_in_front", pass: None, detail: "cancelled".into() });
+                        }
+                        // Watching stages: nothing is typed; the heartbeat is off, on, or in parts, so its effect on the
+                        // person's input can be seen. Diagnostic only: none of them is a pass or a fail.
+                        let stages: [(&'static str, Option<(bool, bool)>, &str); 5] = [
+                            ("watch_heartbeat_off", None, "the heartbeat is off"),
+                            ("watch_heartbeat_on", Some((true, true)), "the heartbeat runs as it does while typing"),
+                            ("watch_heartbeat_without_key_release", Some((false, true)), "the heartbeat runs without its key release"),
+                            ("watch_heartbeat_without_pointer_move", Some((true, false)), "the heartbeat runs without its pointer move"),
+                            ("watch_heartbeat_on_external_mouse", Some((true, true)), "the heartbeat runs as it does while typing.\n\nUse your external mouse for this stage, not the touchpad. If no external mouse is connected, press Cancel to skip it"),
+                        ];
+                        for (k, (name, beat, what)) in stages.iter().enumerate() {
+                            if !ask(&format!("Watching stage {} of 5: nothing is typed, and {what}.\n\nPress Enter to start (do not click OK). The test window comes to the front for 10 seconds. In that time:\n1. move the pointer a little over the test window\n2. click once on its grey area\n3. wait a moment, then press Shift once", k + 1)) {
+                                checks.push(Check { name, pass: None, detail: "cancelled".into() });
+                                continue;
+                            }
+                            apps::focus_window(fx.hwnd);
+                            let watch = super::diagnose::Watch::start(Some(&witness));
+                            let t = Instant::now();
+                            let mut sent = (0u32, 0u32);
+                            let mut shown = u64::MAX;
+                            while t.elapsed() < std::time::Duration::from_secs(10) {
+                                let left = 10 - t.elapsed().as_secs();
+                                if left != shown {
+                                    shown = left;
+                                    fx.command(&format!("status Watching: move, click, then Shift. {left} s left"));
+                                }
+                                if let Some((key, mouse)) = beat {
+                                    sent.0 += 1;
+                                    sent.1 += gate::send_probe(*key, *mouse) as u32;
+                                }
+                                std::thread::sleep(gate::HEARTBEAT);
+                            }
+                            fx.command("status Ready");
+                            let t = record(name, watch.finish());
+                            checks.push(Check { name, pass: None, detail: format!("heartbeats sent {} (taken by Windows {}); ms since each hook was last called (keyboard, mouse): {:?}; watchers answering a heartbeat afterwards: {}; {t}",
+                                sent.0, sent.1, gate::since_last_call_ms(), super::diagnose::alive()) });
                         }
                         let tests = [
                             ("manual_key_stops_typing", gate::PERSON_KEY, "Press Enter to start (do not click OK), then take your hands off the mouse.\n\nWhen numbers appear in the test window, press Shift once."),
@@ -712,8 +779,10 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                                     break;
                                 }
                                 let t = Instant::now();
+                                let watch = super::diagnose::Watch::start(Some(&witness));
                                 let (r, c) = input::type_text_with(&permits, &notes, &digits, false, std::time::Duration::from_millis(60));
                                 let secs = t.elapsed().as_secs_f32();
+                                let timeline = record(&format!("{name}_attempt_{attempt}"), watch.finish());
                                 let run = input::LAST_RUN.lock().map(|x| x.clone()).unwrap_or(None);
                                 let field = tools::act(&permits, &notes, tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                                 let exact = field == digits[..(c.passed as usize).min(digits.len())];
@@ -722,7 +791,7 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                                 let after = run.as_ref().map(|x| x.typed_after_stop).unwrap_or(u64::MAX);
                                 let ok = right && exact && after <= 1 && (c.passed as usize) < digits.len() && matches!(r, Err(ToolError::PersonActed(_)));
                                 let outcome = match &r { Ok(_) => "typed to the end".to_string(), Err(e) => format!("{e:?}") };
-                                attempts.push(format!("stopped by: {}; after {secs:.1} s with {} of {} characters typed, {after} after the stop; the field holds exactly those: {exact}; typing noticed it {:.1} ms after it; in front: {}; {}; result: {outcome}",
+                                attempts.push(format!("stopped by: {}; after {secs:.1} s with {} of {} characters typed, {after} after the stop; the field holds exactly those: {exact}; typing noticed it {:.1} ms after it; in front: {}; {}; result: {outcome}; timeline: {timeline}",
                                     gate::person_words(why).unwrap_or("not by the person"), c.passed, digits.len(), run.as_ref().and_then(|x| x.reaction_us).unwrap_or(0) as f64 / 1000.0,
                                     run.as_ref().map(|x| x.front.as_str()).unwrap_or("unknown"), run.as_ref().map(|x| x.seen.describe()).unwrap_or_default()));
                                 if ok {
@@ -741,6 +810,9 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
             }
             Err(e) => checks.push(Check { name: "manual_key_stops_typing", pass: Some(false), detail: e }),
         }
+        about["windows"] = serde_json::Value::Array(diag);
+        about["note"] = "Times in ms from the start of each window. Keys only as Shift, Enter, Esc, Ctrl, Alt, Win or other. Watchers: keyboard hook, mouse hook, Raw Input (with or without a device); witnesses: key state (Windows' Shift and button state), pointer position, test window (the input it received itself)".into();
+        let _ = std::fs::write(out.with_file_name("diagnostic.json"), serde_json::to_string_pretty(&about).unwrap_or_default());
         let summary: Vec<String> = checks.iter().filter(|c| c.pass.is_some()).map(|c| format!("{}: {}", c.name, if c.pass == Some(true) { "passed" } else { "FAILED" })).collect();
         {
             use ::windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_OK, MB_TOPMOST};
@@ -781,6 +853,52 @@ pub fn send_input(args: &[String]) -> i32 {
         return 3;
     }
     0
+}
+
+/// The input diagnostic's own proof (owner, 21 December 2026): with the test window in front, a separate program sends
+/// Shift and then a click on it, and every watcher and witness the manual test relies on must see both: the hooks, Raw
+/// Input (no device: a program sent them), Windows' key state and the test window itself. Also runs the hook-order
+/// check, which is recorded, not judged.
+fn diagnostic_witnesses(scratch: &std::path::Path, checks: &mut Vec<Check>) {
+    use crate::keyhook::gate::Ev;
+    let witness = scratch.join("witness-check.csv");
+    let fx = match Fixture::start_with(scratch, Some(&witness)) {
+        Ok(f) => f,
+        Err(e) => return checks.push(Check { name: "diagnostic_witnesses_see_input", pass: Some(false), detail: e }),
+    };
+    let h = fx.hwnd.0 as isize;
+    let status = uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h)).ok().and_then(|s| s.by_automation_id("status").map(|(n, _)| n.rect));
+    let mut was = ::windows::Win32::Foundation::POINT::default();
+    let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut was) };
+    apps::focus_window(fx.hwnd);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let watch = super::diagnose::Watch::start(Some(&witness));
+    let helper = |kind: &str| std::process::Command::new(std::env::current_exe().unwrap_or_default()).args(["--send-input", kind, &h.to_string()]).status().ok().and_then(|s| s.code());
+    let key = helper("key");
+    if let Some(r) = status {
+        let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::SetCursorPos(r[0] + 40, (r[1] + r[3]) / 2) };
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let click = helper("click");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let evs = watch.finish();
+    // With the test window in front: while an EsyPilot window is, keys reach no program's keyboard hook (D-027).
+    apps::focus_window(fx.hwnd);
+    let order = super::diagnose::hook_order_check(scratch);
+    let _ = unsafe { ::windows::Win32::UI::WindowsAndMessaging::SetCursorPos(was.x, was.y) };
+    fx.close();
+    let saw = |by: &str, kind: &str| evs.iter().any(|e: &Ev| e.by == by && e.kind == kind && e.down == Some(true) && (kind != "key" || e.key == "Shift"));
+    let need = [("keyboard hook", "key"), ("Raw Input, no device", "key"), ("key state", "key"), ("test window", "key"),
+        ("mouse hook", "click"), ("Raw Input, no device", "click"), ("key state", "click"), ("test window", "click")];
+    let missing: Vec<String> = need.iter().filter(|(b, k)| !saw(b, k)).map(|(b, k)| format!("{b} ({k})")).collect();
+    checks.push(Check { name: "diagnostic_witnesses_see_input", pass: Some(key == Some(0) && click == Some(0) && missing.is_empty()),
+        detail: format!("helper exit codes: key {key:?}, click {click:?}; missed by: {missing:?}; {}", super::diagnose::summary(&evs)) });
+    checks.push(Check { name: "hook_order_check", pass: None, detail: order });
+    let devices = crate::keyhook::gate::devices();
+    let has = |k: &str| devices.iter().any(|d| d.kind == k && !d.name.is_empty());
+    checks.push(Check { name: "diagnostic_reads_devices_and_settings", pass: Some(has("keyboard") && has("mouse")),
+        detail: format!("{} devices ({} keyboards, {} mice); Raw Input delivered (keyboard, mouse): {:?}; {}; {}", devices.len(), devices.iter().filter(|d| d.kind == "keyboard").count(),
+            devices.iter().filter(|d| d.kind == "mouse").count(), crate::keyhook::gate::raw_registered(), super::diagnose::touchpad_settings(), super::diagnose::input_software()) });
 }
 
 /// Data isolation (owner, Milestone 2 review): a test mode started without its own data folder, or pointed at the

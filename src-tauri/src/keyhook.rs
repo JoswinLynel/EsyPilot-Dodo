@@ -5,9 +5,10 @@
 //! - The input gate (`gate`): while EsyPilot types or clicks, any keyboard or mouse event that does not carry
 //!   EsyPilot's own tag stops it at once (D-033), and the hooks' own health is checked by a heartbeat.
 //! - Raw Input (D-034), beside the hooks: a hidden window on the same thread receives every keyboard and mouse event
-//!   from a real device, even in the background. It is not part of the hooks' chain, so another program's hook
-//!   cannot hide the person's input from it. An event from a device stops automation; EsyPilot's own events come
-//!   from no device. Hardware Esc presses reach Esc twice this way.
+//!   from a real device, even in the background. Another program's mouse hook cannot hide a pointer move from it, but
+//!   on the development PC a keyboard hook that swallows a key hides it from Raw Input too (input diagnostic, 21 Dec).
+//!   An event from a device stops automation; EsyPilot's own events come from no device (and so do the touchpad's).
+//!   Hardware Esc presses reach Esc twice this way.
 use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -114,6 +115,12 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
             // of a key that does not exist, which does nothing.
             return CallNextHookEx(None, code, wparam, lparam);
         }
+        if injected && kb.dwExtraInfo == gate::MARK {
+            gate::marked(0);
+        }
+        if !(injected && kb.dwExtraInfo == gate::TAG) {
+            gate::note("keyboard hook", gate::KEY, Some(down), injected, 0, Some(kb.vkCode));
+        }
         if injected && kb.dwExtraInfo == gate::TAG {
             if !gate::key(down, kb.vkCode << 16 | kb.scanCode) {
                 return LRESULT(1); // EsyPilot's own key, held back: the target is no longer ready
@@ -151,13 +158,18 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
         let button = press || matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+        if injected && m.dwExtraInfo == gate::MARK {
+            gate::marked(1);
+        }
         if injected && m.dwExtraInfo == gate::TAG {
             let which = match msg { WM_LBUTTONDOWN | WM_LBUTTONUP => 1, WM_RBUTTONDOWN | WM_RBUTTONUP => 2, _ => 3 };
             if button && !gate::key(press, 0xFFFF_0000 | which) {
                 return LRESULT(1);
             }
         } else {
-            gate::other(if button { gate::CLICK } else if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) { gate::WHEEL } else { gate::MOVE }, injected);
+            let kind = if button { gate::CLICK } else if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) { gate::WHEEL } else { gate::MOVE };
+            gate::note("mouse hook", kind, button.then_some(press), injected, 0, None);
+            gate::other(kind, injected);
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -347,18 +359,28 @@ pub mod gate {
             return;
         }
         let device = !ri.header.hDevice.0.is_null();
-        let (kind, extra, key) = match RID_DEVICE_INFO_TYPE(ri.header.dwType) {
+        let (kind, extra, key, button_down) = match RID_DEVICE_INFO_TYPE(ri.header.dwType) {
             RIM_TYPEKEYBOARD => {
                 let k = unsafe { ri.data.keyboard };
-                (KEY, k.ExtraInformation, Some((k.VKey, k.Flags & 1 == 0))) // flag 1: RI_KEY_BREAK, a release
+                (KEY, k.ExtraInformation, Some((k.VKey, k.Flags & 1 == 0)), None) // flag 1: RI_KEY_BREAK, a release
             }
             RIM_TYPEMOUSE => {
                 let m = unsafe { ri.data.mouse };
-                (raw_mouse_kind(unsafe { m.Anonymous.Anonymous.usButtonFlags }), m.ulExtraInformation, None)
+                let flags = unsafe { m.Anonymous.Anonymous.usButtonFlags };
+                // Even bits are presses (left, right, middle, 4th, 5th), odd bits releases.
+                (raw_mouse_kind(flags), m.ulExtraInformation, None, (flags & 0x03FF != 0).then_some(flags & 0x0155 != 0))
             }
             _ => return,
         };
-        match classify_raw(device, extra) {
+        if extra as usize == MARK {
+            marked(2 + (kind != KEY) as usize);
+        }
+        let raw = classify_raw(device, extra);
+        if matches!(raw, Raw::Program | Raw::Person) {
+            let by = if device { "Raw Input, with a device" } else { "Raw Input, no device" };
+            note(by, kind, key.map(|k| k.1).or(button_down), false, ri.header.hDevice.0 as isize, key.map(|k| k.0 as u32));
+        }
+        match raw {
             Raw::Beat => {
                 RAW_BEATS.fetch_add(1, SeqCst);
             }
@@ -504,15 +526,173 @@ pub mod gate {
 
     /// Sends one heartbeat pair; true if Windows took both events.
     fn send_beat() -> bool {
+        send_events(true, true, PROBE)
+    }
+
+    /// The heartbeat's events, all or part (`key`: the key release, `mouse`: the pointer move and back), carrying `extra`.
+    /// True if Windows took them all.
+    fn send_events(key: bool, mouse: bool, extra: usize) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
-        let k = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_NONAME, dwFlags: KEYEVENTF_KEYUP, dwExtraInfo: PROBE, ..Default::default() } } };
+        let k = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_NONAME, dwFlags: KEYEVENTF_KEYUP, dwExtraInfo: extra, ..Default::default() } } };
         // Windows drops mouse events that change nothing (a move or a wheel turn of zero) before the hooks, so the mouse
         // beat is a move of one pixel and its reverse, both swallowed by the hook: the pointer never moves. Were the
         // hook gone, it would move one pixel and straight back.
-        let mv = |dx: i32| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dwFlags: MOUSEEVENTF_MOVE, dwExtraInfo: PROBE, ..Default::default() } } };
-        let n = unsafe { SendInput(&[k, mv(1), mv(-1)], std::mem::size_of::<INPUT>() as i32) };
-        SENT.fetch_add(n as u64, SeqCst);
-        n == 3
+        let mv = |dx: i32| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dwFlags: MOUSEEVENTF_MOVE, dwExtraInfo: extra, ..Default::default() } } };
+        let mut events = Vec::new();
+        if key {
+            events.push(k);
+        }
+        if mouse {
+            events.extend([mv(1), mv(-1)]);
+        }
+        let n = unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) };
+        if extra == PROBE {
+            SENT.fetch_add(n as u64, SeqCst);
+        }
+        n as usize == events.len()
+    }
+
+    // ---- Diagnostic only (owner's request, 21 December 2026): what the input diagnostic records. Nothing here decides
+    // whether automation stops or goes on.
+
+    /// Carried by the hook-order check's own events ("ESSW").
+    pub const MARK: usize = 0x4553_5357;
+    /// Marked events seen by: keyboard hook, mouse hook, Raw Input key, Raw Input mouse.
+    static MARKED: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
+    pub(super) fn marked(i: usize) {
+        MARKED[i].fetch_add(1, SeqCst);
+    }
+
+    pub fn marked_counts() -> [u64; 4] {
+        [0, 1, 2, 3].map(|i| MARKED[i].load(SeqCst))
+    }
+
+    /// Installs the hooks again, as every session does; true if both are in.
+    pub fn reinstall() -> bool {
+        ask_hook_thread(REINSTALL) && INSTALLED.load(SeqCst)
+    }
+
+    /// Which watchers answer one heartbeat within `within`: keyboard hook, mouse hook, Raw Input.
+    pub fn who_answers(within: Duration) -> [bool; 3] {
+        let before = beat_counts();
+        if send_beat() {
+            std::thread::sleep(within);
+        }
+        let now = beat_counts();
+        [0, 1, 2].map(|i| now[i] > before[i])
+    }
+
+    /// Sends the heartbeat's events, all or part, outside a session (the diagnostic's watching stages).
+    pub fn send_probe(key: bool, mouse: bool) -> bool {
+        send_events(key, mouse, PROBE)
+    }
+
+    /// Sends a key release of an unassigned key and a pointer move of one pixel and back, marked for the hook-order check.
+    pub fn send_marked() -> bool {
+        send_events(true, true, MARK)
+    }
+
+    /// One event in the diagnostic's timeline.
+    #[derive(Debug, Clone, serde::Serialize)]
+    pub struct Ev {
+        /// Milliseconds on the performance counter, the clock the test window's own witness uses too.
+        pub ms: f64,
+        /// Which watcher or witness saw it.
+        pub by: &'static str,
+        pub kind: &'static str,
+        /// Keys and buttons: pressed (true) or released.
+        pub down: Option<bool>,
+        /// Hooks: Windows marked it as sent by a program.
+        pub injected: bool,
+        /// Raw Input: the device's handle, 0 for none.
+        pub device: isize,
+        /// Keys: Shift, Enter, Esc, Ctrl, Alt, Win or other. Never which character.
+        pub key: &'static str,
+    }
+
+    static TRACING: AtomicBool = AtomicBool::new(false);
+    static TRACE: Mutex<Vec<Ev>> = Mutex::new(Vec::new());
+    const TRACE_MAX: usize = 20_000;
+
+    pub fn qpc_ms() -> f64 {
+        use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+        let (mut c, mut f) = (0i64, 0i64);
+        unsafe {
+            let _ = QueryPerformanceCounter(&mut c);
+            let _ = QueryPerformanceFrequency(&mut f);
+        }
+        c as f64 * 1000.0 / f.max(1) as f64
+    }
+
+    /// The only key names the diagnostic keeps.
+    pub fn key_name(vk: u32) -> &'static str {
+        match vk {
+            0x10 | 0xA0 | 0xA1 => "Shift",
+            0x0D => "Enter",
+            0x1B => "Esc",
+            0x11 | 0xA2 | 0xA3 => "Ctrl",
+            0x12 | 0xA4 | 0xA5 => "Alt",
+            0x5B | 0x5C => "Win",
+            _ => "other",
+        }
+    }
+
+    pub(super) fn note(by: &'static str, kind: usize, down: Option<bool>, injected: bool, device: isize, vk: Option<u32>) {
+        if !TRACING.load(SeqCst) {
+            return;
+        }
+        let ev = Ev { ms: qpc_ms(), by, kind: ["key", "click", "move", "wheel"][kind], down, injected, device, key: vk.map(key_name).unwrap_or("") };
+        let mut t = TRACE.lock().unwrap_or_else(|e| e.into_inner());
+        if t.len() < TRACE_MAX {
+            t.push(ev);
+        }
+    }
+
+    /// Starts the timeline afresh.
+    pub fn trace_start() {
+        TRACE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        TRACING.store(true, SeqCst);
+    }
+
+    /// Stops the timeline and hands it over.
+    pub fn trace_stop() -> Vec<Ev> {
+        TRACING.store(false, SeqCst);
+        std::mem::take(&mut *TRACE.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// A keyboard, mouse or other input device Windows reports, with its device path (no personal data).
+    #[derive(Debug, Clone, serde::Serialize)]
+    pub struct Device {
+        pub handle: isize,
+        pub kind: &'static str,
+        pub name: String,
+    }
+
+    pub fn devices() -> Vec<Device> {
+        use windows::Win32::UI::Input::*;
+        let size = std::mem::size_of::<RAWINPUTDEVICELIST>() as u32;
+        let mut n = 0u32;
+        unsafe { GetRawInputDeviceList(None, &mut n, size) };
+        let mut list = vec![RAWINPUTDEVICELIST::default(); n as usize + 4];
+        n = list.len() as u32;
+        let got = unsafe { GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut n, size) };
+        if got == u32::MAX {
+            return Vec::new();
+        }
+        list[..got as usize].iter().map(|d| {
+            let mut buf = [0u16; 512];
+            let mut len = buf.len() as u32;
+            let r = unsafe { GetRawInputDeviceInfoW(Some(d.hDevice), RIDI_DEVICENAME, Some(buf.as_mut_ptr() as *mut _), &mut len) };
+            let name = if r == u32::MAX { String::new() } else { String::from_utf16_lossy(&buf[..(r as usize).min(buf.len())]).trim_end_matches('\0').to_string() };
+            let kind = match d.dwType { RIM_TYPEKEYBOARD => "keyboard", RIM_TYPEMOUSE => "mouse", _ => "other input device" };
+            Device { handle: d.hDevice.0 as isize, kind, name }
+        }).collect()
+    }
+
+    /// Whether Windows delivers keyboard and mouse Raw Input to EsyPilot's hidden window right now.
+    pub fn raw_registered() -> (bool, bool) {
+        registered_to(HWND(RAW_HWND.load(SeqCst) as _))
     }
 
     fn beat_counts() -> [u64; 3] {
@@ -793,6 +973,41 @@ pub mod gate {
     }
 }
 
+/// `esypilot.exe --swallow-marked <seconds> <ready file>`: the hook-order check's helper, standing in for another
+/// program. Its own low-level hooks, installed after EsyPilot's and so called first, swallow only events marked
+/// `gate::MARK`. It writes the ready file once both hooks are in, and ends by itself after `seconds` (at most 30).
+pub fn swallow_marked(args: &[String]) -> i32 {
+    use windows::Win32::UI::WindowsAndMessaging::{SetTimer, SetWindowsHookExW, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_TIMER};
+    unsafe extern "system" fn kb(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 && unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) }.dwExtraInfo == gate::MARK {
+            return LRESULT(1);
+        }
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+    unsafe extern "system" fn ms(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 && unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) }.dwExtraInfo == gate::MARK {
+            return LRESULT(1);
+        }
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+    let (Some(secs), Some(ready)) = (args.first().and_then(|a| a.parse::<u32>().ok()), args.get(1)) else { return 1 };
+    unsafe {
+        let module = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok().map(|m| m.into());
+        if SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb), module, 0).is_err() || SetWindowsHookExW(WH_MOUSE_LL, Some(ms), module, 0).is_err() {
+            return 3;
+        }
+        if std::fs::write(ready, "ready").is_err() {
+            return 2;
+        }
+        SetTimer(None, 0, secs.min(30) * 1000, None);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() && msg.message != WM_TIMER {
+            DispatchMessageW(&msg);
+        }
+    }
+    0 // the hooks go with the process
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -849,6 +1064,15 @@ mod tests {
         assert_eq!(raw_mouse_kind(0x0800), gate::WHEEL, "horizontal wheel");
         assert_eq!(raw_mouse_kind(0x0401), gate::CLICK, "a button wins over the wheel");
         assert_eq!(raw_mouse_kind(0), gate::MOVE);
+    }
+
+    #[test]
+    fn diagnostic_keeps_only_key_names() {
+        assert_eq!(gate::key_name(0x10), "Shift");
+        assert_eq!(gate::key_name(0xA1), "Shift");
+        assert_eq!(gate::key_name(0x0D), "Enter");
+        assert_eq!(gate::key_name(0x41), "other", "letters are never named");
+        assert_eq!(gate::key_name(0x35), "other", "nor digits");
     }
 
     #[test]

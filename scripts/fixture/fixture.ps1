@@ -2,8 +2,11 @@
 # which they start themselves and find by process id, never by title, and close themselves.
 # When the window is shown it writes {"pid":..,"hwnd":..} to $Ready, so the test knows which window is its own.
 # Built from EsyType's bench/e2e/target-window.ps1: WinForms through PowerShell, so no SDK is needed.
-# $Command: a file the test may write one word into, so it can change the window without input: hang, remove, rebuild.
-param([Parameter(Mandatory)] [string] $Ready, [string] $Command = "$Ready.cmd", [string] $Title = "esypilot-fixture-$PID")
+# $Command: a file the test may write one word into, so it can change the window without input: hang, remove, rebuild,
+# or "status <text>" to show text in the status line.
+# $Witness (the input diagnostic): a file where the window notes the keyboard and mouse input it receives itself, with
+# times on the performance counter. Keys only as Shift, Enter, Esc, Ctrl, Alt, Win or other; never which character.
+param([Parameter(Mandatory)] [string] $Ready, [string] $Command = "$Ready.cmd", [string] $Title = "esypilot-fixture-$PID", [string] $Witness = '')
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -93,7 +96,29 @@ $poll.Add_Tick({
   if ($what -eq 'hang') { [System.Threading.Thread]::Sleep(30000); $status.Text = 'Awake' }
   elseif ($what -eq 'remove') { $box.Controls.Clear(); $status.Text = 'Removed' }
   elseif ($what -eq 'rebuild') { Rebuild; $status.Text = "Rebuilt $script:generation" }
+  elseif ($what.StartsWith('status ')) { $status.Text = $what.Substring(7) }
 })
+
+if ($Witness) {
+  $script:w = New-Object System.IO.StreamWriter($Witness, $true); $script:w.AutoFlush = $true
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  function Note([string] $kind, [string] $down, [string] $key) {
+    $ms = [Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / [Diagnostics.Stopwatch]::Frequency
+    $script:w.WriteLine([string]::Format($inv, '{0:F1},{1},{2},{3}', $ms, $kind, $down, $key))
+  }
+  function KeyName($k) { switch ([string]$k) { 'ShiftKey' { 'Shift' } 'Return' { 'Enter' } 'Escape' { 'Esc' } 'ControlKey' { 'Ctrl' } 'Menu' { 'Alt' } 'LWin' { 'Win' } 'RWin' { 'Win' } default { 'other' } } }
+  $f.KeyPreview = $true
+  $f.Add_KeyDown({ Note 'key' 'down' (KeyName $_.KeyCode) })
+  $f.Add_KeyUp({ Note 'key' 'up' (KeyName $_.KeyCode) })
+  $script:lastMove = 0.0
+  $onMove = { $t = [Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / [Diagnostics.Stopwatch]::Frequency; if ($t - $script:lastMove -ge 50) { $script:lastMove = $t; Note 'move' '' '' } }
+  $onDown = { Note 'click' 'down' '' }
+  $onUp = { Note 'click' 'up' '' }
+  function Watch($c) { $c.Add_MouseMove($onMove); $c.Add_MouseDown($onDown); $c.Add_MouseUp($onUp); foreach ($x in $c.Controls) { Watch $x } }
+  Watch $f
+  $f.Add_Activated({ Note 'front' 'down' '' })
+  $f.Add_Deactivate({ Note 'front' 'up' '' })
+}
 $poll.Start()
 $f.Add_Shown({ [IO.File]::WriteAllText($Ready, (@{ pid = $PID; hwnd = $f.Handle.ToInt64() } | ConvertTo-Json -Compress)) })
 [System.Windows.Forms.Application]::Run($f)

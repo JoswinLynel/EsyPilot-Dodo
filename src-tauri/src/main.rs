@@ -424,6 +424,9 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--send-input") {
         std::process::exit(automation::suite::send_input(&args[i + 1..])); // the automation test's input helper
     }
+    if let Some(i) = args.iter().position(|a| a == "--swallow-marked") {
+        std::process::exit(keyhook::swallow_marked(&args[i + 1..])); // the input diagnostic's hook-order helper
+    }
     if TEST_MODES.iter().any(|m| args.iter().any(|a| a == m)) {
         if let Some(why) = test_data_problem(std::env::var_os("ESYPILOT_DATA_DIR").map(std::path::PathBuf::from).as_deref(), &normal_data_dir()) {
             eprintln!("EsyPilot test refused: {why}");

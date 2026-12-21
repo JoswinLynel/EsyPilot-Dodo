@@ -27,11 +27,20 @@ fn script() -> PathBuf {
 impl Fixture {
     /// Starts a fixture and waits until its window is shown and belongs to the process we started.
     pub fn start(scratch: &std::path::Path) -> Result<Fixture, String> {
+        Self::start_with(scratch, None)
+    }
+
+    /// As `start`, and with `witness` the window notes the input it receives in that file (the input diagnostic).
+    pub fn start_with(scratch: &std::path::Path, witness: Option<&std::path::Path>) -> Result<Fixture, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let ready = scratch.join(format!("fixture-{}-{}.json", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_file(&ready);
-        let child = Command::new("powershell.exe")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script()).arg("-Ready").arg(&ready).arg("-Command").arg(ready.with_extension("cmd"))
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script()).arg("-Ready").arg(&ready).arg("-Command").arg(ready.with_extension("cmd"));
+        if let Some(w) = witness {
+            cmd.arg("-Witness").arg(w);
+        }
+        let child = cmd
             .creation_flags(NO_CONSOLE)
             .spawn().map_err(|e| format!("fixture did not start: {e}"))?;
         let mut fx = Fixture { pid: child.id(), child, hwnd: HWND::default(), cmd: ready.with_extension("cmd") };
@@ -61,7 +70,7 @@ impl Fixture {
     }
 
     /// Asks the fixture to do something without input: `hang` (its window stops answering for 30 s), `remove` (the
-    /// rebuilt button goes away), `rebuild` (it is replaced by a new one).
+    /// rebuilt button goes away), `rebuild` (it is replaced by a new one), `status <text>` (its status line shows text).
     pub fn command(&self, what: &str) {
         let _ = std::fs::write(&self.cmd, what);
     }
