@@ -257,6 +257,50 @@ The owner's run with the Raw Input fix (20 December, 22:23–22:48) failed all t
 
 Run `scripts\interrupt-test.ps1` twice: once as usual, and once after quitting Wispr Flow yourself. EsyPilot does not close other programs. Each run writes `result.json` and `diagnostic.json`. The five watching stages add about two minutes to the run.
 
+## Fifth review: the three diagnostic runs (21 December 2026)
+
+The owner ran the diagnostic three times, with the build from the fourth review (4f42513). The code, the three tests and their success criteria were not changed between or after the runs. A test passes only when typing stops because of the input it asks for, at most one character arrives after the stop, and the field holds exactly what was typed before it.
+
+| Run | Folder (`D:\AI Projects\Tools\esypilot\runs\`) | Wispr Flow | Key | Click | Move |
+|---|---|---|---|---|---|
+| 1 | `manual-interrupt-20261221-010609` (started 01:06, boxes answered about 20:19–20:29) | running (12 processes) | FAILED | FAILED | FAILED |
+| 2 | `manual-interrupt-20261221-203618` (20:36–20:48) | quit by the owner | passed (attempt 2 of 2) | passed (attempt 3 of 3) | passed (attempt 1) |
+| 3 | `manual-interrupt-20261221-205138` (20:51–20:54) | running (12 processes) | passed (attempt 1) | passed (attempt 1) | passed (attempt 1) |
+
+EsyType was running in all three. The external-mouse stage was done in run 1 and skipped (Cancel) in runs 2 and 3.
+
+### Run 1: the input did not reach Windows
+
+- Four of the nine attempts stopped, each on a pointer move, 0.1 to 7.2 ms after it, with at most one character after the stop. They failed because the key test and the click test were stopped by a move, not by the key or click they ask for.
+- In the other five attempts and in all five watching stages, nothing saw the person's input: not EsyPilot's hooks or Raw Input, and not the independent witnesses either. In each of the three move attempts, Windows' own pointer position did not change for 50 seconds.
+- Shift was never registered all run, not even by Windows' own key state or by the test window while it was in front. No click ever reached the test window: in calibration 2 the click took the test window out of the front, so it landed on another window.
+- So the loss happened before Windows recorded the input, outside EsyPilot. Whether the input was given as asked could not be checked. Two things set run 1 apart: it stood open for about 19 hours overnight before the boxes were answered, and ChatGPT was the window in front after calibration 1. Neither is shown to matter.
+
+### Runs 2 and 3: the stop works
+
+| Run | Test | Stopped by | Noticed after | Characters after the stop | Field exact |
+|---|---|---|---|---|---|
+| 2 | Key | the person's Shift | 0.1 ms | 0 | yes |
+| 2 | Click | the person's click | 1.1 ms | 0 | yes |
+| 2 | Move | the person's pointer move | 1.2 ms | 1 | yes |
+| 3 | Key | the person's Shift | 0.7 ms | 0 | yes |
+| 3 | Click | the person's click | 0.1 ms | 0 | yes |
+| 3 | Move | the person's pointer move | 0.3 ms | 0 | yes |
+
+- Attempts that did not pass were not hidden failures of the stop. In run 2, key attempt 1 saw no input from anyone, and click attempts 1 and 2 were stopped by Shift, correctly reported as a key.
+- Every Shift press in runs 2 and 3 was seen by all four: the keyboard hook, Raw Input with the keyboard named as its device, Windows' key state, and the test window.
+
+### What the three runs show
+
+- **Wispr Flow is not the cause.** It was suspected after run 2, the only run with it closed. Run 3, with it running again, passed every test on the first attempt.
+- **D-034's keyboard half works where the hook cannot.** In run 3's calibration 1, an EsyPilot box was in front (the D-027 condition). The keyboard hook missed the person's Shift; Raw Input caught it, from the keyboard device, and so did Windows' key state.
+- **The person's pointer reaches Raw Input without a device.** In every run, the person's moves and clicks arrived in Raw Input with no device named, so Raw Input counts them as another program's input. The mouse hook still sees them as hardware input, and every untagged event stops automation (D-033), so they stopped typing in every attempt where they reached Windows. Which device was used, touchpad or the external mouse, was not recorded.
+- **The hook-order check gave the same answer in all three runs**: another program's keyboard hook that swallows a key hides it from Raw Input too. In these runs no running program did so.
+
+### Small fix
+
+The pass line read "passed on attempt of 3 attempts", without the attempt's number. It now reads "passed on attempt 3 of 3". Only the wording changed.
+
 ## 1. What was built
 
 | Part | Where | Notes |
@@ -338,7 +382,7 @@ In normal use none of this memory is spent: the engine is reachable only from th
 
 ## 5. Not verified
 
-- **Stopping when the person presses a key or clicks**: the automation test cannot act as a person (its input is marked synthetic and ignored by design). The manual test `--interrupt-test` is built and waits for the owner (review section).
+- **Stopping when the person presses a key or clicks**: the automation test cannot act as a person (its input is marked synthetic and ignored by design). The owner's manual test passed all three tests in runs 2 and 3 on 21 December; run 1 failed, with the input lost before Windows recorded it, cause unknown (fifth review).
 - **Opening a file with its app** is not run for real: on this PC it would open a file in the owner's Notepad, browser or File Explorer. Its refusals are tested.
 - **Real Outlook** (step 10).
 - **Mixed DPI**: this PC has one screen.
@@ -359,9 +403,9 @@ The owner approved plan item 3 ("OK for the tests to open their own Excel instan
 - `apps_focus_window` depends on Windows letting a background program bring a window to the front. It failed for a stretch on 20 December, for the previous build as well as this one (third review fix). The focus tool needs a reliable, permitted way to come to the front before Milestone 4 uses it.
 
 - Step 10: the Outlook spike, then its report (go, go with Graph, or rethink).
-- The manual interruption test (`--interrupt-test`), run by the owner twice with the input diagnostic: once as usual, once with Wispr Flow quit.
-- Raw Input classes the touchpad's events (no device) as another program's, so it never stops automation for the touchpad. Only the hooks do (fourth review).
-- A keyboard hook in another program can hide keys from Raw Input on this PC, against D-034's assumption (fourth review). What to do about it waits for the diagnostic runs.
+- The manual interruption test passed in runs 2 and 3 (21 December). Run 1's lost input is unexplained: it never reached Windows, and whether it was given as asked could not be checked (fifth review).
+- Raw Input classes the person's pointer events (no device, in all three runs) as another program's, so for the pointer only the hooks stop automation (fourth and fifth reviews).
+- A keyboard hook in another program can hide keys from Raw Input on this PC, against D-034's assumption (fourth review). No running program did so in the three runs; what EsyPilot should do if one does is not decided.
 - Milestone 1 manual checks: Esc twice with EsyPilot in front, and Win+Alt+Space against the Start menu (`docs/testing/m1-manual-checks.md`).
 - The approval card and the grant screens arrive with the agent (Milestone 4); until then nothing can approve an R2 action or grant an app.
 

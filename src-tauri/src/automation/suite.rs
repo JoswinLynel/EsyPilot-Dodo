@@ -800,7 +800,7 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                                 }
                             }
                             checks.push(Check { name, pass: if attempts.last().is_some_and(|a| a == "cancelled") && passed.is_none() { None } else { Some(passed.is_some()) },
-                                detail: format!("{} of {} attempts; {}", if passed.is_some() { "passed on attempt" } else { "failed all" }, attempts.len(),
+                                detail: format!("{} of {} attempts; {}", passed.map_or("failed all".to_string(), |a| format!("passed on attempt {a}")), attempts.len(),
                                     attempts.iter().enumerate().map(|(k, a)| format!("attempt {}: {a}", k + 1)).collect::<Vec<_>>().join(" | ")) });
                         }
                     }
