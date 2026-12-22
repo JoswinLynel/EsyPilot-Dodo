@@ -69,7 +69,7 @@ fn normal_data_dir() -> std::path::PathBuf {
 
 /// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
 /// never writes a database, a permission or a log into the person's own folder.
-const TEST_MODES: [&str; 3] = ["--self-test", "--automation-test", "--interrupt-test"];
+const TEST_MODES: [&str; 4] = ["--self-test", "--automation-test", "--interrupt-test", "--mouse-check"];
 
 /// Why `test` cannot be a test's data folder, if it cannot: unset, not a full path, or the person's own folder, inside
 /// it or holding it.
@@ -459,13 +459,14 @@ fn main() {
     let self_test = args.iter().position(|a| a == "--self-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let automation_test = args.iter().position(|a| a == "--automation-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let interrupt_test = args.iter().position(|a| a == "--interrupt-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let mouse_check = args.iter().position(|a| a == "--mouse-check").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
     let shortcut = valid_shortcut(&settings.shortcut).expect("checked above");
     let cursor = overlay::Cursor::start();
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
-    if self_test.is_some() || automation_test.is_some() || interrupt_test.is_some() {
+    if self_test.is_some() || automation_test.is_some() || interrupt_test.is_some() || mouse_check.is_some() {
         context.config_mut().identifier.push_str(".selftest"); // never hands off to a running EsyPilot
     }
     let app = tauri::Builder::default()
@@ -505,6 +506,8 @@ fn main() {
                 automation::suite::run(h, out);
             } else if let Some(out) = interrupt_test.clone() {
                 automation::suite::interrupt(h, out);
+            } else if let Some(out) = mouse_check.clone() {
+                automation::suite::mouse_check(h, out);
             }
             info!("ready");
             Ok(())

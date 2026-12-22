@@ -59,7 +59,7 @@ fn poll(stop: &AtomicBool) -> Vec<Ev> {
         let _ = unsafe { GetCursorPos(&mut p) };
         (p.x, p.y)
     };
-    let ev = |by, kind, down, key| Ev { ms: gate::qpc_ms(), by, kind, down, injected: false, device: 0, key };
+    let ev = |by, kind, down, key| Ev { ms: gate::qpc_ms(), by, kind, down, injected: false, device: 0, key, extra: 0, delta: None };
     let mut last = state().map(|s| s.0);
     let mut at = pos();
     let mut out = Vec::new();
@@ -93,7 +93,7 @@ fn witness(path: &Path, t0: f64, t1: f64) -> Vec<Ev> {
         let kind = match f.next()? { "key" => "key", "click" => "click", "move" => "move", "front" => "in front", _ => return None };
         let down = match f.next()? { "down" => Some(true), "up" => Some(false), _ => None };
         let key = match f.next().unwrap_or("") { "Shift" => "Shift", "Enter" => "Enter", "Esc" => "Esc", "Ctrl" => "Ctrl", "Alt" => "Alt", "Win" => "Win", "other" => "other", _ => "" };
-        (ms >= t0 && ms <= t1).then_some(Ev { ms, by: "test window", kind, down, injected: false, device: 0, key })
+        (ms >= t0 && ms <= t1).then_some(Ev { ms, by: "test window", kind, down, injected: false, device: 0, key, extra: 0, delta: None })
     }).collect()
 }
 
@@ -140,26 +140,90 @@ pub fn summary(evs: &[Ev]) -> String {
     parts.join(" | ")
 }
 
-/// Which of a fixed list of programs known to handle keyboard or mouse input are running, by file name and count.
-/// Nothing else about the person's programs is recorded.
-pub fn input_software() -> String {
-    const WATCHED: [&str; 16] = ["wispr", "esytype", "autohotkey", "powertoys", "keyboardmanager", "logi", "synaptics", "elan", "razer", "steelseries",
-        "teamviewer", "anydesk", "parsec", "x-mouse", "sharpkeys", "dexpot"];
-    let mut pids = vec![0u32; 8192];
-    let mut got = 0u32;
-    if unsafe { windows::Win32::System::ProcessStatus::EnumProcesses(pids.as_mut_ptr(), (pids.len() * 4) as u32, &mut got) }.is_err() {
-        return "the process list could not be read".into();
+/// How the mouse hook compares with Windows' own record and with Raw Input over one watching window (the mouse check,
+/// owner, 21 December 2026). Counts only.
+#[derive(Debug, Default, Clone, Copy, serde::Serialize)]
+pub struct MouseTally {
+    /// Button presses in Windows' button state, and how many had no mouse-hook press in the 30 ms before.
+    pub presses: u64,
+    pub presses_missed: u64,
+    /// Button presses the test window received, and how many had no mouse-hook press in the 60 ms before.
+    pub window_presses: u64,
+    pub window_presses_missed: u64,
+    /// Changes of the pointer position, and how many had no mouse-hook move in the 40 ms before.
+    pub pointer_changes: u64,
+    pub pointer_changes_missed: u64,
+    /// Raw Input pointer moves, and those with no mouse-hook move within 20 ms, split by whether they moved at all.
+    pub raw_moves: u64,
+    pub raw_only_still: u64,
+    pub raw_only_moving: u64,
+}
+
+impl MouseTally {
+    pub fn add(&mut self, o: &MouseTally) {
+        self.presses += o.presses;
+        self.presses_missed += o.presses_missed;
+        self.window_presses += o.window_presses;
+        self.window_presses_missed += o.window_presses_missed;
+        self.pointer_changes += o.pointer_changes;
+        self.pointer_changes_missed += o.pointer_changes_missed;
+        self.raw_moves += o.raw_moves;
+        self.raw_only_still += o.raw_only_still;
+        self.raw_only_moving += o.raw_only_moving;
     }
-    let mut found = std::collections::BTreeMap::<String, usize>::new();
-    for pid in &pids[..got as usize / 4] {
-        let image = super::windows::process_info(*pid).0;
-        let name = Path::new(&image).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-        if WATCHED.iter().any(|w| name.to_lowercase().contains(w)) {
-            *found.entry(name).or_default() += 1;
-        }
+
+    pub fn describe(&self) -> String {
+        format!("button presses in Windows' state {} (mouse hook missed {}); presses the test window received {} (missed {}); pointer position changes {} (missed {}); Raw Input pointer moves {}, of which {} had no hook move within 20 ms ({} of them with no movement, {} with movement)",
+            self.presses, self.presses_missed, self.window_presses, self.window_presses_missed, self.pointer_changes, self.pointer_changes_missed,
+            self.raw_moves, self.raw_only_still + self.raw_only_moving, self.raw_only_still, self.raw_only_moving)
     }
-    let list: Vec<String> = found.iter().map(|(n, c)| format!("{n} ({c} processes)")).collect();
-    format!("{}; names looked for: {}", if list.is_empty() { "none running".to_string() } else { list.join(", ") }, WATCHED.join(", "))
+}
+
+/// The person's mouse over one watching window: the tally, which devices Raw Input named, and the extra information
+/// the hook and Raw Input carried. EsyPilot's own heartbeats and tagged events are left out.
+pub fn mouse_agreement(evs: &[Ev], devices: &[gate::Device]) -> (String, MouseTally) {
+    let times = |f: &dyn Fn(&Ev) -> bool| { let mut v: Vec<f64> = evs.iter().filter(|e| f(e)).map(|e| e.ms).collect(); v.sort_by(f64::total_cmp); v };
+    // Is there a time in `ts` within [t + lo, t + hi]?
+    let near = |ts: &[f64], t: f64, lo: f64, hi: f64| { let i = ts.partition_point(|&x| x < t + lo); i < ts.len() && ts[i] <= t + hi };
+    let own = |e: &Ev| e.extra == gate::PROBE || e.extra == gate::TAG;
+    let raw = |e: &Ev| e.by.starts_with("Raw Input") && !own(e);
+    let hook_moves = times(&|e| e.by == "mouse hook" && e.kind == "move" && !own(e));
+    let hook_presses = times(&|e| e.by == "mouse hook" && e.kind == "click" && e.down == Some(true) && !own(e));
+    let presses = times(&|e| e.by == "key state" && e.kind == "click" && e.down == Some(true));
+    let window_presses = times(&|e| e.by == "test window" && e.kind == "click" && e.down == Some(true));
+    let pointer = times(&|e| e.by == "pointer position");
+    let raw_moves: Vec<&Ev> = evs.iter().filter(|e| raw(e) && e.kind == "move").collect();
+    let raw_only: Vec<&&Ev> = raw_moves.iter().filter(|e| !near(&hook_moves, e.ms, -20.0, 20.0)).collect();
+    let still = raw_only.iter().filter(|e| matches!(e.delta, Some((0, 0)))).count() as u64;
+    let t = MouseTally {
+        presses: presses.len() as u64,
+        presses_missed: presses.iter().filter(|&&p| !near(&hook_presses, p, -30.0, 2.0)).count() as u64,
+        window_presses: window_presses.len() as u64,
+        window_presses_missed: window_presses.iter().filter(|&&p| !near(&hook_presses, p, -60.0, 2.0)).count() as u64,
+        pointer_changes: pointer.len() as u64,
+        pointer_changes_missed: pointer.iter().filter(|&&p| !near(&hook_moves, p, -40.0, 2.0)).count() as u64,
+        raw_moves: raw_moves.len() as u64,
+        raw_only_still: still,
+        raw_only_moving: raw_only.len() as u64 - still,
+    };
+    let mut by_device = std::collections::BTreeMap::<String, usize>::new();
+    for e in evs.iter().filter(|e| raw(e) && matches!(e.kind, "move" | "click")) {
+        let name = if e.device == 0 { "no device".to_string() } else {
+            devices.iter().find(|d| d.handle == e.device).map(|d| format!("{} {} ({:#x})", d.kind, d.name, d.handle)).unwrap_or_else(|| format!("a device not in the list ({:#x})", e.device))
+        };
+        *by_device.entry(name).or_default() += 1;
+    }
+    let extras = |f: &dyn Fn(&Ev) -> bool| {
+        let mut m = std::collections::BTreeMap::<usize, usize>::new();
+        for e in evs.iter().filter(|e| f(e)) { *m.entry(e.extra).or_default() += 1; }
+        m.iter().map(|(x, n)| format!("{x:#x} ({n})")).collect::<Vec<_>>().join(", ")
+    };
+    let hook_hw = |e: &Ev| e.by == "mouse hook" && !e.injected && !own(e);
+    let hook_prog = evs.iter().filter(|e| e.by == "mouse hook" && e.injected && !own(e)).count();
+    let s = format!("{}; Raw Input mouse events by device: {}; extra information on the hook's hardware events: {}; on Raw Input's events: {}; hook events Windows marked as sent by a program: {hook_prog}",
+        t.describe(), if by_device.is_empty() { "none".into() } else { by_device.iter().map(|(d, n)| format!("{d}: {n}")).collect::<Vec<_>>().join(", ") },
+        extras(&hook_hw), extras(&|e| raw(e) && matches!(e.kind, "move" | "click")));
+    (s, t)
 }
 
 /// The precision touchpad settings that decide whether Windows ignores the touchpad while keys are typed.

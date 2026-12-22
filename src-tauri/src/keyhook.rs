@@ -119,7 +119,7 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
             gate::marked(0);
         }
         if !(injected && kb.dwExtraInfo == gate::TAG) {
-            gate::note("keyboard hook", gate::KEY, Some(down), injected, 0, Some(kb.vkCode));
+            gate::note("keyboard hook", gate::KEY, Some(down), injected, 0, Some(kb.vkCode), kb.dwExtraInfo, None);
         }
         if injected && kb.dwExtraInfo == gate::TAG {
             if !gate::key(down, kb.vkCode << 16 | kb.scanCode) {
@@ -152,23 +152,25 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
         let msg = wparam.0 as u32;
         let injected = m.flags & LLMHF_INJECTED != 0;
         gate::called(1);
+        let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+        let button = press || matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+        let kind = if button { gate::CLICK } else if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) { gate::WHEEL } else { gate::MOVE };
         if injected && m.dwExtraInfo == gate::PROBE {
+            gate::note_own("mouse hook", kind, injected, m.dwExtraInfo);
             gate::beat(1);
             return LRESULT(1);
         }
-        let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
-        let button = press || matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
         if injected && m.dwExtraInfo == gate::MARK {
             gate::marked(1);
         }
         if injected && m.dwExtraInfo == gate::TAG {
+            gate::note_own("mouse hook", kind, injected, m.dwExtraInfo);
             let which = match msg { WM_LBUTTONDOWN | WM_LBUTTONUP => 1, WM_RBUTTONDOWN | WM_RBUTTONUP => 2, _ => 3 };
             if button && !gate::key(press, 0xFFFF_0000 | which) {
                 return LRESULT(1);
             }
         } else {
-            let kind = if button { gate::CLICK } else if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) { gate::WHEEL } else { gate::MOVE };
-            gate::note("mouse hook", kind, button.then_some(press), injected, 0, None);
+            gate::note("mouse hook", kind, button.then_some(press), injected, 0, None, m.dwExtraInfo, None);
             gate::other(kind, injected);
         }
     }
@@ -230,6 +232,10 @@ pub mod gate {
     const ON: u32 = 0x8000 + 3;
     const RAW_OFF: u32 = 0x8000 + 4;
     const RAW_ON: u32 = 0x8000 + 5;
+    const MOUSE_OFF: u32 = 0x8000 + 6;
+    const MOUSE_ON: u32 = 0x8000 + 7;
+    /// Test only: the mouse hook alone stays removed (`mouse_hook_off_for_test`).
+    static MOUSE_BLOCKED: AtomicBool = AtomicBool::new(false);
 
     /// Raw Input (D-034): the hidden window that receives it, whether it is registered and receiving for both the
     /// keyboard and the mouse, and the test switch that keeps it off.
@@ -359,16 +365,16 @@ pub mod gate {
             return;
         }
         let device = !ri.header.hDevice.0.is_null();
-        let (kind, extra, key, button_down) = match RID_DEVICE_INFO_TYPE(ri.header.dwType) {
+        let (kind, extra, key, button_down, delta) = match RID_DEVICE_INFO_TYPE(ri.header.dwType) {
             RIM_TYPEKEYBOARD => {
                 let k = unsafe { ri.data.keyboard };
-                (KEY, k.ExtraInformation, Some((k.VKey, k.Flags & 1 == 0)), None) // flag 1: RI_KEY_BREAK, a release
+                (KEY, k.ExtraInformation, Some((k.VKey, k.Flags & 1 == 0)), None, None) // flag 1: RI_KEY_BREAK, a release
             }
             RIM_TYPEMOUSE => {
                 let m = unsafe { ri.data.mouse };
                 let flags = unsafe { m.Anonymous.Anonymous.usButtonFlags };
                 // Even bits are presses (left, right, middle, 4th, 5th), odd bits releases.
-                (raw_mouse_kind(flags), m.ulExtraInformation, None, (flags & 0x03FF != 0).then_some(flags & 0x0155 != 0))
+                (raw_mouse_kind(flags), m.ulExtraInformation, None, (flags & 0x03FF != 0).then_some(flags & 0x0155 != 0), Some((m.lLastX, m.lLastY)))
             }
             _ => return,
         };
@@ -376,9 +382,9 @@ pub mod gate {
             marked(2 + (kind != KEY) as usize);
         }
         let raw = classify_raw(device, extra);
-        if matches!(raw, Raw::Program | Raw::Person) {
+        if matches!(raw, Raw::Program | Raw::Person) || TRACE_ALL.load(SeqCst) {
             let by = if device { "Raw Input, with a device" } else { "Raw Input, no device" };
-            note(by, kind, key.map(|k| k.1).or(button_down), false, ri.header.hDevice.0 as isize, key.map(|k| k.0 as u32));
+            note(by, kind, key.map(|k| k.1).or(button_down), false, ri.header.hDevice.0 as isize, key.map(|k| k.0 as u32), extra as usize, delta.filter(|_| kind == MOVE));
         }
         match raw {
             Raw::Beat => {
@@ -458,16 +464,17 @@ pub mod gate {
         if !BLOCKED.load(SeqCst) {
             let module = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None) }.ok();
             let kb = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(super::hook), module.map(|m| m.into()), 0) };
-            let ms = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(super::mouse), module.map(|m| m.into()), 0) };
+            let mouse_blocked = MOUSE_BLOCKED.load(SeqCst);
+            let ms = (!mouse_blocked).then(|| unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(super::mouse), module.map(|m| m.into()), 0) }).and_then(|r| r.ok());
             if kb.is_err() {
                 warn!("keyhook: the keyboard hook could not be installed; Esc twice will not stop tasks and automation will not type or click");
             }
-            if ms.is_err() {
+            if ms.is_none() && !mouse_blocked {
                 warn!("keyhook: the mouse hook could not be installed; automation will not type or click");
             }
             HOOKS[0].store(kb.as_ref().map(|h| h.0 as isize).unwrap_or(0), SeqCst);
             HOOKS[1].store(ms.as_ref().map(|h| h.0 as isize).unwrap_or(0), SeqCst);
-            INSTALLED.store(kb.is_ok() && ms.is_ok(), SeqCst);
+            INSTALLED.store(kb.is_ok() && ms.is_some(), SeqCst);
         }
         RAW_OK.store(register_raw(), SeqCst);
         GENERATION.fetch_add(1, SeqCst);
@@ -490,6 +497,19 @@ pub mod gate {
             }
             RAW_ON => {
                 RAW_BLOCKED.store(false, SeqCst);
+                install();
+            }
+            MOUSE_OFF => {
+                // As Windows removes a hook that answers too slowly: only the mouse hook goes, and EsyPilot is not told.
+                MOUSE_BLOCKED.store(true, SeqCst);
+                let old = HOOKS[1].swap(0, SeqCst);
+                if old != 0 {
+                    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(windows::Win32::UI::WindowsAndMessaging::HHOOK(old as _)) };
+                }
+                GENERATION.fetch_add(1, SeqCst);
+            }
+            MOUSE_ON => {
+                MOUSE_BLOCKED.store(false, SeqCst);
                 install();
             }
             _ => {}
@@ -522,6 +542,18 @@ pub mod gate {
     /// Test only: unregisters Raw Input for real and keeps it off (`off`), or registers it again.
     pub fn raw_off_for_test(off: bool) -> bool {
         ask_hook_thread(if off { RAW_OFF } else { RAW_ON })
+    }
+
+    /// Test only: removes the mouse hook alone, without telling the rest of EsyPilot, as Windows does with a hook that
+    /// answers too slowly; while `off`, sessions cannot install it again. `false` installs both hooks again.
+    pub fn mouse_hook_off_for_test(off: bool) -> bool {
+        ask_hook_thread(if off { MOUSE_OFF } else { MOUSE_ON })
+    }
+
+    /// Sends a pointer move of one pixel and back carrying `extra` (EsyPilot's tag, its heartbeat value, a mark, or 0 as
+    /// another program would). The mouse checks use it.
+    pub fn send_mouse(extra: usize) -> bool {
+        send_events(false, true, extra)
     }
 
     /// Sends one heartbeat pair; true if Windows took both events.
@@ -609,9 +641,16 @@ pub mod gate {
         pub device: isize,
         /// Keys: Shift, Enter, Esc, Ctrl, Alt, Win or other. Never which character.
         pub key: &'static str,
+        /// Hooks: the event's extra information (`dwExtraInfo`); Raw Input: its `ExtraInformation`. EsyPilot's own
+        /// events carry its tag or heartbeat value here.
+        pub extra: usize,
+        /// Raw Input pointer moves: the movement Windows reports (`lLastX`, `lLastY`).
+        pub delta: Option<(i32, i32)>,
     }
 
     static TRACING: AtomicBool = AtomicBool::new(false);
+    /// The timeline also keeps EsyPilot's own tagged events and heartbeats (the mouse check only).
+    static TRACE_ALL: AtomicBool = AtomicBool::new(false);
     static TRACE: Mutex<Vec<Ev>> = Mutex::new(Vec::new());
     const TRACE_MAX: usize = 20_000;
 
@@ -638,26 +677,42 @@ pub mod gate {
         }
     }
 
-    pub(super) fn note(by: &'static str, kind: usize, down: Option<bool>, injected: bool, device: isize, vk: Option<u32>) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn note(by: &'static str, kind: usize, down: Option<bool>, injected: bool, device: isize, vk: Option<u32>, extra: usize, delta: Option<(i32, i32)>) {
         if !TRACING.load(SeqCst) {
             return;
         }
-        let ev = Ev { ms: qpc_ms(), by, kind: ["key", "click", "move", "wheel"][kind], down, injected, device, key: vk.map(key_name).unwrap_or("") };
+        let ev = Ev { ms: qpc_ms(), by, kind: ["key", "click", "move", "wheel"][kind], down, injected, device, key: vk.map(key_name).unwrap_or(""), extra, delta };
         let mut t = TRACE.lock().unwrap_or_else(|e| e.into_inner());
         if t.len() < TRACE_MAX {
             t.push(ev);
         }
     }
 
+    /// Notes one of EsyPilot's own tagged events or heartbeats, only when the timeline keeps them (`trace_start_all`).
+    pub(super) fn note_own(by: &'static str, kind: usize, injected: bool, extra: usize) {
+        if TRACE_ALL.load(SeqCst) {
+            note(by, kind, None, injected, 0, None, extra, None);
+        }
+    }
+
     /// Starts the timeline afresh.
     pub fn trace_start() {
         TRACE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        TRACE_ALL.store(false, SeqCst);
         TRACING.store(true, SeqCst);
+    }
+
+    /// Starts the timeline afresh, keeping EsyPilot's own tagged events and heartbeats too.
+    pub fn trace_start_all() {
+        trace_start();
+        TRACE_ALL.store(true, SeqCst);
     }
 
     /// Stops the timeline and hands it over.
     pub fn trace_stop() -> Vec<Ev> {
         TRACING.store(false, SeqCst);
+        TRACE_ALL.store(false, SeqCst);
         std::mem::take(&mut *TRACE.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
