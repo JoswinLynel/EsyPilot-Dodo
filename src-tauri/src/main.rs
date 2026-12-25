@@ -70,6 +70,12 @@ fn normal_data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA is set on Windows")).join("EsyAI").join("EsyPilot")
 }
 
+/// Where the windows' browser (WebView2) keeps its files; a test run has its own (see `context` in `main`).
+fn browser_dir() -> std::path::PathBuf {
+    let name = if std::env::var_os("ESYPILOT_DATA_DIR").is_some() { "uk.co.esyai.esypilot.selftest" } else { "uk.co.esyai.esypilot" };
+    std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA is set on Windows")).join(name)
+}
+
 /// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
 /// never writes a database, a permission or a log into the person's own folder.
 const TEST_MODES: [&str; 4] = ["--self-test", "--automation-test", "--interrupt-test", "--mouse-check"];
@@ -438,6 +444,10 @@ fn main() {
     }
     if let Some(i) = args.iter().position(|a| a == "--inspect") {
         std::process::exit(automation::inspect::run(&args[i + 1..])); // the developer inspector (D-030); starts nothing else
+    }
+    if let Some(i) = args.iter().position(|a| a == "--record-provider") {
+        // The one developer mode that uses the person's key. It writes only to the folder it is given.
+        std::process::exit(gateway::record::run(&args[i + 1..], &provider::address(), &[data_dir(), browser_dir()]));
     }
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);

@@ -4,7 +4,8 @@ use super::{Error, Kind};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, Response, Url};
 use serde_json::Value;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub struct Limits {
     pub connect: Duration,
@@ -23,7 +24,12 @@ pub struct Http {
     address: String,
     /// The first wait before trying again, when the provider does not name one; the next is four times as long.
     pub backoff: Duration,
+    /// Set only by the recording mode (`record`).
+    pub tap: Option<Tap>,
 }
+
+/// Every piece of reply body as it arrived, and when.
+pub type Tap = Arc<Mutex<Vec<(Instant, Vec<u8>)>>>;
 
 /// Reads an adapter's error body: what kind it is, if the provider's own words for it say so, and those words.
 pub type ReadError = fn(&Value) -> (Option<Kind>, String);
@@ -42,18 +48,18 @@ impl Http {
             b = b.no_proxy(); // plain http to this PC must not leave it through a proxy
         }
         let client = b.build().map_err(|_| Error::new(Kind::Network, "client could not be made"))?;
-        Ok(Http { client, address: address.trim_end_matches('/').into(), backoff: Duration::from_secs(1) })
+        Ok(Http { client, address: address.trim_end_matches('/').into(), backoff: Duration::from_secs(1), tap: None })
     }
 
     pub async fn get(&self, path: &str, headers: HeaderMap, read: ReadError) -> Result<Value, Error> {
-        let r = self.client.get(format!("{}{path}", self.address)).headers(headers).send().await.map_err(lost)?;
-        let mut r = check(r, read).await?;
-        let body = read_up_to(&mut r, MAX_JSON).await?;
+        let response = self.client.get(format!("{}{path}", self.address)).headers(headers).send().await.map_err(lost)?;
+        let mut b = check(self.body(response), read).await?;
+        let body = b.read_up_to(MAX_JSON).await?;
         serde_json::from_slice(&body).map_err(|_| Error::new(Kind::Unexpected, "reply is not JSON"))
     }
 
     pub async fn stream(&self, path: &str, headers: HeaderMap, body: &Value, read: ReadError) -> Result<Events, Error> {
-        let r = self
+        let response = self
             .client
             .post(format!("{}{path}", self.address))
             .headers(headers)
@@ -62,7 +68,11 @@ impl Http {
             .send()
             .await
             .map_err(lost)?;
-        Ok(Events { response: check(r, read).await?, lines: Lines::default() })
+        Ok(Events { body: check(self.body(response), read).await?, lines: Lines::default() })
+    }
+
+    fn body(&self, response: Response) -> Body {
+        Body { response, tap: self.tap.clone() }
     }
 }
 
@@ -93,28 +103,44 @@ fn lost(e: reqwest::Error) -> Error {
     }
 }
 
-async fn read_up_to(r: &mut Response, max: usize) -> Result<Vec<u8>, Error> {
-    let mut body = Vec::new();
-    while let Some(c) = r.chunk().await.map_err(lost)? {
-        if body.len() + c.len() > max {
-            return Err(Error::new(Kind::Unexpected, "reply is too large"));
+struct Body {
+    response: Response,
+    tap: Option<Tap>,
+}
+
+impl Body {
+    async fn chunk(&mut self) -> Result<Option<impl std::ops::Deref<Target = [u8]>>, Error> {
+        let c = self.response.chunk().await.map_err(lost)?;
+        if let (Some(tap), Some(c)) = (&self.tap, &c) {
+            tap.lock().unwrap().push((Instant::now(), c.to_vec()));
         }
-        body.extend_from_slice(&c);
+        Ok(c)
     }
-    Ok(body)
+
+    async fn read_up_to(&mut self, max: usize) -> Result<Vec<u8>, Error> {
+        let mut body = Vec::new();
+        while let Some(c) = self.chunk().await? {
+            if body.len() + c.len() > max {
+                return Err(Error::new(Kind::Unexpected, "reply is too large"));
+            }
+            body.extend_from_slice(&c);
+        }
+        Ok(body)
+    }
 }
 
 /// Passes a success on; turns anything else into an error.
-async fn check(mut r: Response, read: ReadError) -> Result<Response, Error> {
+async fn check(mut b: Body, read: ReadError) -> Result<Body, Error> {
+    let r = &b.response;
     let status = r.status().as_u16();
     if r.status().is_success() {
-        return Ok(r);
+        return Ok(b);
     }
     let header = |name: &str| r.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     let id = header("request-id").or_else(|| header("x-request-id")).unwrap_or_default();
     let after = header("retry-after").and_then(|v| v.trim().parse().ok()).map(Duration::from_secs);
     let retry = header("x-should-retry").and_then(|v| v.parse().ok());
-    let body = read_up_to(&mut r, MAX_ERROR).await.unwrap_or_default();
+    let body = b.read_up_to(MAX_ERROR).await.unwrap_or_default();
     let (kind, words) = serde_json::from_slice(&body).map(|v| read(&v)).unwrap_or_default();
     let kind = kind.unwrap_or(match status {
         401 => Kind::Key,
@@ -135,7 +161,7 @@ pub fn word(s: &str) -> String {
 
 /// A reply arriving as server-sent events.
 pub struct Events {
-    response: Response,
+    body: Body,
     lines: Lines,
 }
 
@@ -149,7 +175,7 @@ impl Events {
             if self.lines.buffer.len() + self.lines.data.len() > MAX_EVENT {
                 return Err(Error::new(Kind::Unexpected, "event is too large"));
             }
-            match self.response.chunk().await.map_err(lost)? {
+            match self.body.chunk().await? {
                 Some(c) => self.lines.buffer.extend_from_slice(&c),
                 None => return Ok(None),
             }

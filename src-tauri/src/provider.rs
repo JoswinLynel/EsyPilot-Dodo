@@ -121,7 +121,7 @@ fn month(db: &Connection, day: &str) -> rusqlite::Result<(u64, u64)> {
 
 /// Google's address, or a test server on this PC. That needs a run with its own data folder, whose keys are apart from
 /// the person's (`keys::prefix`), so a real key never goes there.
-fn address() -> String {
+pub fn address() -> String {
     test_address(std::env::var_os("ESYPILOT_DATA_DIR").is_some(), std::env::var("ESYPILOT_TEST_PROVIDER").ok()).unwrap_or_else(|| SERVICE.address().into())
 }
 

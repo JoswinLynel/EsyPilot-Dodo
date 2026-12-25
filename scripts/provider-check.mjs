@@ -3,7 +3,7 @@
 // the replies are hand-written: this checks EsyPilot's side and says nothing about Gemini itself.
 //   node scripts/provider-check.mjs <EsyPilot.exe> <empty output folder>
 import { createServer } from "node:http";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -14,6 +14,8 @@ if (existsSync(out) && readdirSync(out).length) { console.error(`${out} is not e
 mkdirSync(data, { recursive: true });
 
 const KEY = "INVENTED/key+0042=not~real", OTHER = "INVENTED/key+0043=not~real";
+// The key as it could be written somewhere: plain, URL-encoded, in JSON, or Base64 at each of its three offsets.
+const forms = [KEY, OTHER].flatMap((k) => [k, encodeURIComponent(k), JSON.stringify(k).slice(1, -1), ...[0, 1, 2].map((n) => Buffer.from("x".repeat(n) + k).toString("base64").slice(n ? 4 : 0, -4))]);
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok: !!ok, detail: String(detail) }); console.log(`${ok ? "pass" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -245,6 +247,15 @@ try {
   await picture("remove");
   await press("Enter");
   check("Cancel keeps the key", await until("In use. Key saved ") && (await at()) === "ai-remove", await at());
+  // The recording mode, with the invented key that is saved at this point.
+  const record = (model, folder) => new Promise((r) => execFile(exe, ["--record-provider", "gemini", model, join(out, folder)], { env: { ...process.env, ESYPILOT_DATA_DIR: data, ESYPILOT_TEST_PROVIDER: `http://127.0.0.1:${server.address().port}` } }, (e, said) => r({ code: e?.code ?? 0, said })));
+  let before = seen.length;
+  const wrong = await record("gemini-none", "recorded-none");
+  check("recording: an unknown model costs nothing", wrong.code === 1 && wrong.said.includes("gemini-helium") && seen.length === before + 1 && !readdirSync(join(out, "recorded-none")).length, wrong.said.trim());
+  before = seen.length;
+  const rec = await record("gemini-helium", "recorded"), saved = readdirSync(join(out, "recorded"));
+  check("recording: eleven requests, twelve files, no key", rec.code === 0 && seen.length === before + 12 && saved.length === 12 && rec.said.includes("own files: not found") && !forms.some((f) => rec.said.includes(f) || saved.some((n) => readFileSync(join(out, "recorded", n)).includes(f))), rec.said.trim().split("\n").slice(-2).join(" "));
+  check("recording: only the refused key is another one", seen.slice(before).filter((s) => s.key !== OTHER).length === 1);
   // Windows still holds it here, so this is what the search below must not find elsewhere.
   const kept = execFileSync("cmdkey", ["/list"], { encoding: "latin1" }).includes("EsyPilot-Test/");
   await press("Enter");
@@ -268,7 +279,6 @@ try {
 }
 
 // ---- the search
-const forms = [KEY, OTHER].flatMap((k) => [k, encodeURIComponent(k), JSON.stringify(k).slice(1, -1), ...[0, 1, 2].map((n) => Buffer.from("x".repeat(n) + k).toString("base64").slice(n ? 4 : 0, -4))]);
 const needles = forms.flatMap((f) => [Buffer.from(f), Buffer.from(f, "utf16le")]);
 const found = [], unread = [];
 let files = 0;

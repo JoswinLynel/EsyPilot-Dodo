@@ -451,3 +451,39 @@ fn the_connection_test_believes_only_a_tool_that_was_used() {
         assert_eq!(tokens > 0, !want.is_empty());
     }
 }
+
+#[test]
+fn recording_asks_once_each_and_never_saves_the_key() {
+    let recorded = |answers| {
+        let s = serve(answers);
+        let new = || provider_of(Service::Gemini, &s.address);
+        (tauri::async_runtime::block_on(record::record(new(), new(), "gemini-helium")), s.requests().len())
+    };
+    let dir = std::env::temp_dir().join(format!("esypilot-record-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = Secret::new(KEY.into()).unwrap();
+    let count = || std::fs::read_dir(&dir).unwrap().count();
+
+    let (all, requests) = recorded((0..20).map(|_| ok(GEMINI)).collect());
+    assert_eq!((all.len(), requests), (11, 11));
+    assert_eq!((all[0].file.as_str(), all[0].body.as_slice()), ("text.sse", GEMINI.as_bytes()));
+    record::save(&dir, &all, &key).unwrap();
+    assert_eq!(count(), 12, "eleven replies and the summary");
+    assert_eq!(record::search(&[dir.clone()], &key), (12, 0, vec![]));
+
+    // Busy is not tried again here, and without a first reply there is no second question.
+    let (busy, requests) = recorded((0..20).map(|_| fail(503, "", &format!(r#"{{"error":{{"code":"unavailable","message":"about {KEY}"}}}}"#))).collect());
+    assert_eq!((busy.len(), requests, busy[0].file.as_str()), (9, 9, "text.503.json"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(record::save(&dir, &busy, &key).is_err());
+    assert_eq!(count(), 0, "a reply with the key was saved");
+
+    // "invented-key-abcd" in Base64 after 0, 1 and 2 other bytes, made with another program; then plain and UTF-16.
+    let wide: Vec<u8> = format!("a{KEY}b").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    for (i, text) in [&b"aW52ZW50ZWQta2V5LWFiY2Q="[..], b"eGludmVudGVkLWtleS1hYmNk", b"eHhpbnZlbnRlZC1rZXktYWJjZA==", b"..invented-key-abcd..", &wide].iter().enumerate() {
+        std::fs::write(dir.join("one"), text).unwrap();
+        assert_eq!(record::search(&[dir.clone()], &key).2.len(), 1, "form {i} was missed");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

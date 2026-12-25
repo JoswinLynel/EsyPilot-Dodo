@@ -5,6 +5,7 @@ pub mod check;
 mod gemini;
 mod http;
 pub mod keys;
+pub mod record;
 
 use http::Http;
 use keys::Secret;
