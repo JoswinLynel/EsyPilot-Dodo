@@ -9,7 +9,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-003 | The secondary cursor is a native window | Accepted |
 | D-004 | UI Automation through the `windows` crate | Accepted |
 | D-005 | App adapters plus generic tools; elements by id | Accepted |
-| D-006 | Three provider adapters | Accepted |
+| D-006 | Three provider adapters | Replaced by D-036 |
 | D-007 | Keys in Credential Manager through `windows` | Accepted |
 | D-008 | SQLite in Rust only | Accepted |
 | D-009 | Local Whisper, batch on release, Base default | Accepted |
@@ -39,6 +39,12 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-033 | Any input that is not EsyPilot's own stops automation; a heartbeat proves the hooks | Accepted (owner, with Milestone 2, 25 Dec) |
 | D-034 | Raw Input watches the person's devices beside the hooks; Esc twice uses it | Accepted (owner, with Milestone 2, 25 Dec) |
 | D-035 | EsyPilot never borrows the real mouse pointer without the person's OK | Rule from the owner (21 Dec); how to ask is decided in Milestone 4 |
+| D-036 | Four provider adapters: OpenAI through Responses, Gemini through Interactions | Accepted (owner, 25 Dec) |
+| D-037 | EsyPilot keeps the conversation and asks providers not to store it | Accepted (owner, 25 Dec) |
+| D-038 | Tools are handed over only after the whole reply has ended properly | Accepted (owner, 25 Dec) |
+| D-039 | `reqwest` with `rustls` and `ring` for provider connections | Accepted (owner, 25 Dec) |
+| D-040 | An adapter without a key to test it is not built or offered | Accepted (owner, 25 Dec) |
+| D-041 | A key enters through the main window once and never comes out | Accepted (owner, 25 Dec) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -212,3 +218,27 @@ Changed on 25 Dec 2026 (owner: "Build the change"; M2 report, after the sixth re
 Choice: the owner's rule is "its own pointer, keep my mouse free". Buttons, text, switches, lists and menus already work through UI Automation or messages to the control, without the pointer. The last resort, a real click for a control that offers neither, has to move the real pointer for a moment. It is now refused before anything is touched, with the reason, unless the person has allowed it. Nothing stores or gives that permission yet: only the automation test sets it, for its own window.
 
 Alternatives: keep borrowing the pointer and put it back (what Milestone 2 did; it takes the mouse without asking); remove real clicks (some controls could then never be pressed); post click messages to the window (no pointer needed, but many modern apps ignore them, so it could look like a click and do nothing). Consequence: until the person can be asked (Milestone 4), EsyPilot cannot press a control that only a real click reaches, and says so. Open for Milestone 4: whether to ask every time or allow it per app.
+
+## D-036 Four provider adapters (owner, 25 Dec 2026; replaces D-006)
+
+Choice: `anthropic` (Messages), `openai` (Responses), `gemini` (Interactions) and `openai_compat` (Chat Completions, for OpenRouter, Groq, others and later llama.cpp). Alternatives: OpenAI through Chat Completions (from GPT-5.4 it has no tool calling unless reasoning is off, which the newest models refuse); Gemini through `generateContent` (supported, but legacy). Why: tool calling is what the agent lives on, and each maker now puts it in its newer interface.
+
+## D-037 Conversations stay on the PC (owner, 25 Dec 2026)
+
+Choice: EsyPilot sends the whole conversation each time and sets `store: false` where a provider would keep it (OpenAI, Gemini). Alternative: let the provider keep it and send only an id (less to send, but the conversation lives on their servers). Limit: a provider's own terms, such as abuse monitoring, still apply.
+
+## D-038 Tools wait for the end of the reply (owner, 25 Dec 2026)
+
+Choice: a tool call reaches the agent only when the whole reply has arrived and ended with the provider's own "use tools" reason. Alternative: start as soon as one call's arguments are complete (a little faster, but a refusal, a length limit or a dropped connection could follow). Consequence: a retried reply can never run a tool twice.
+
+## D-039 `reqwest` with `rustls` and `ring` (owner, 25 Dec 2026)
+
+Choice: 11 libraries new to the project, all already in the offline cache (corrected in step 1: the Windows program gains 31, because 20 that Tauri only lists for other systems, `reqwest` and `hyper` among them, are now built in too); certificates checked against Windows' own store, none pinned, redirects never followed. Alternatives: WinHTTP (no new libraries, more unsafe code); Anthropic's Rust SDK (beta, a download, one provider).
+
+## D-040 No key, no adapter (owner, 25 Dec 2026)
+
+Choice: an adapter is built only when there is a key to test it with. Others are not offered in the app and are listed as open, not passed. Order: Anthropic, OpenAI, Gemini, compatible services.
+
+## D-041 A key goes in once and never comes out (owner, 25 Dec 2026)
+
+Choice: the key is pasted into the main window, crosses to Rust in one command and is stored in Credential Manager; only its last four characters come back. Alternative: Windows' credential dialog (the key never touches our window, but it cannot explain the steps).

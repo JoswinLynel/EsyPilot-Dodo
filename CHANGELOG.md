@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Milestone 3: cloud AI foundation (in progress)
+
+- Plan approved with D-036 to D-041 ([m3-plan.md](docs/milestones/m3-plan.md)). Nothing here is reachable from the app yet, and no real provider has been contacted.
+- Step 1: `reqwest` with `rustls` and `ring`; the gateway's internal types with a conversation that can only be added to; the gateway document corrected.
+- Step 2: provider keys in Windows Credential Manager, tied to the address they were saved for. A run with its own data folder uses its own names and cannot reach the person's keys.
+- Step 3: the HTTPS connection: plain http only to this PC, redirects never followed, time limits, streamed replies, at most two retries, and a stop that closes the connection at once.
+- Step 4: the Anthropic adapter, written against samples from the documentation. These guide the work and are not evidence; recordings follow in step 6.
+
 ### After Milestone 2
 
 - A real click, the last resort for controls nothing else can press, no longer borrows the person's mouse pointer without their OK: it is refused before anything is touched (D-035). New check `mouse_click_refused_without_the_persons_ok`.

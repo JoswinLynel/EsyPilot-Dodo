@@ -1,6 +1,6 @@
 # Milestone 3 plan: cloud AI foundation
 
-Status: **proposed, waiting for the owner's approval. Nothing in it is built.** Date: 25 December 2026.
+Status: **approved by the owner on 25 December 2026**, with decisions D-036 to D-041. Work is on the `milestone-3` branch; steps 1 to 4 are built, and step 4 is not yet proven against the real service. Still open: which providers the owner has API keys for (section 2, item 1).
 
 Scope from the [roadmap](roadmap.md#milestone-3-cloud-ai-foundation). Design from the [model gateway](../architecture/model-gateway.md), the [security model](../architecture/security-model.md) and the [testing strategy](../testing/strategy.md). The providers' documentation was read again on 25 December 2026 (risk R-14), and four points in the approved gateway design no longer hold. Section 4 lists them.
 
@@ -164,7 +164,7 @@ From the roadmap, with numbers:
 
 Not part of this milestone but needed before the next: a reliable, permitted way to bring a window forward (`apps_focus_window`), and the Outlook spike (Milestone 2, step 10).
 
-## 10. Decisions this plan asks for
+## 10. Decisions, accepted with the plan
 
 - **D-036:** four adapters instead of three. OpenAI uses its Responses API, Gemini its Interactions API, and `openai_compat` stays for the other services. Replaces D-006.
 - **D-037:** EsyPilot keeps the conversation itself and always asks providers not to store it.

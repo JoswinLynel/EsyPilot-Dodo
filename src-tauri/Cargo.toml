@@ -13,8 +13,13 @@ tauri = { version = "2.12", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2.4"
 tauri-plugin-single-instance = "2.5"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] } # replies go back to the model in the order it wrote them
 rusqlite = { version = "0.43", features = ["bundled"] }
+# Provider connections (D-039): Windows' certificate store, no OpenSSL, no aws-lc.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1", features = ["sync", "time"] }
+zeroize = "1"
 windows = { version = "0.62", features = [
   "Foundation",
   "Globalization",
@@ -23,6 +28,7 @@ windows = { version = "0.62", features = [
   "Storage_Streams",
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Security_Credentials",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",

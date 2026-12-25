@@ -1,6 +1,6 @@
 # Model gateway and provider interface
 
-Status: proposed in Milestone 0. Provider facts are checked against each provider's documentation in Milestone 3 before code depends on them.
+Status: proposed in Milestone 0, corrected on 25 December 2026 against the providers' current documentation (D-036 to D-041).
 
 ## 1. Purpose
 
@@ -8,52 +8,27 @@ The orchestrator speaks one internal format. Adapters translate it to each provi
 
 All provider HTTP calls are made from Rust (`reqwest` with streaming). Keys are read from Windows Credential Manager inside Rust and never reach a webview.
 
-## 2. Three adapters cover the brief
+## 2. Four adapters cover the brief
 
 | Adapter | Protocol | Covers |
 |---|---|---|
 | `anthropic` | Messages API, `tool_use` and `tool_result` blocks, server-sent events | Anthropic |
-| `openai_compat` | Chat Completions with `tools`, server-sent events, configurable base URL | OpenAI, OpenRouter, Groq and other compatible endpoints; later also local `llama-server` (llama.cpp), which serves the same protocol |
-| `gemini` | `generateContent` / `streamGenerateContent` with function declarations | Google Gemini |
+| `openai_compat` | Chat Completions with `tools`, server-sent events, configurable base URL | OpenRouter, Groq and other compatible endpoints; later also local `llama-server` (llama.cpp), which serves the same protocol |
+| `openai` | Responses API, `store: false`, reasoning items sent back | OpenAI |
+| `gemini` | Interactions API, `store: false`, thought steps sent back | Google Gemini |
 
-Why not one adapter per brand: OpenRouter, Groq and similar services speak the OpenAI-compatible protocol; separate adapters would duplicate code with no gain. Why not only the OpenAI-compatible protocol for everyone: Anthropic and Gemini have compatibility layers, but tool streaming, prompt caching and error details are best through their own APIs. OpenAI's newer Responses API is left out of the first release unless Milestone 3 finds a feature the agent needs that Chat Completions lacks.
+Why not one adapter per brand: OpenRouter, Groq and similar services speak the OpenAI-compatible protocol; separate adapters would duplicate code with no gain. Why not only the OpenAI-compatible protocol for everyone: Anthropic and Gemini have compatibility layers, but tool streaming, prompt caching and error details are best through their own APIs. OpenAI has its own adapter because its newest models offer tool calling only through the Responses API (D-036).
 
 ## 3. Internal types
 
-```rust
-pub struct ChatRequest {
-    pub model: String,
-    pub system: String,          // stable, cacheable
-    pub tools: Vec<ToolSpec>,    // fixed order, cacheable
-    pub messages: Vec<Message>,
-    pub max_output_tokens: u32,
-}
+The types are in `src-tauri/src/gateway/mod.rs`; this is what they promise.
 
-pub enum Part {
-    Text(String),
-    Image { mime: String, data: Bytes },
-    Document { mime: String, data: Bytes },      // PDF where the model accepts it
-    ToolCall { id: String, name: String, args: serde_json::Value },
-    ToolResult { id: String, content: String, is_error: bool },
-}
-
-pub enum StreamEvent {
-    TextDelta(String),
-    ToolCallStarted { id: String, name: String },
-    ToolCallDelta { id: String, json_fragment: String },
-    ToolCallFinished { id: String, args: serde_json::Value },
-    Usage { input: u32, output: u32, cached_input: u32 },
-    Stopped(StopReason),          // EndTurn | ToolUse | MaxTokens | Refusal | Other
-}
-
-#[async_trait]
-pub trait Provider: Send + Sync {
-    fn id(&self) -> ProviderId;
-    async fn list_models(&self) -> Result<Vec<ModelInfo>, GatewayError>;
-    async fn probe(&self, model: &str) -> Result<Capabilities, GatewayError>;
-    fn stream(&self, req: ChatRequest) -> BoxStream<'static, Result<StreamEvent, GatewayError>>;
-}
-```
+- **`Conversation`** belongs to one provider and one model, and can only be added to: something the person said, a model reply, tool results. Newer models reject a conversation whose earlier part changed. Another model means a new conversation.
+- **`Reply`** exists only when the provider said the reply was complete (D-038). It holds the text, the tool calls, the token counts, and a sealed part: the provider's own blocks, hidden reasoning included, which go back exactly as they came, their fields in the same order. Nothing outside the gateway can read or change it.
+- **`Event`** is what may be shown while a reply arrives: text, and "started again" after a retry. Tool calls are never in it.
+- **`Error`** has a kind with a sentence for the person, and a detail for the log: status, the provider's error type and its request number. The provider's own message is left out, because it can quote the key or the conversation.
+- **Adapters** are one `enum`, not plug-ins: there are four at most, and all are in this repository.
+- **Stopping** is one signal. It closes the connection at once, and no event follows it.
 
 Tool-call arguments arrive in fragments; the adapter assembles them and parses only when the call is finished, with a guarded parse. Invalid JSON is returned to the model as an error result instead of crashing the task (Anthropic documents this case for its fine-grained tool streaming; the same rule applies to every adapter).
 
@@ -93,18 +68,29 @@ Keys are never written to SQLite, settings files, logs or local storage, and req
 
 ## 6. Errors and retries
 
-Normalised errors: `Auth`, `RateLimited { retry_after }`, `Overloaded`, `ContextTooLong`, `InvalidRequest`, `Network`, `Timeout`, `ProviderError`. Model calls have no side effects, so they are retried (at most twice, with backoff, honouring `retry_after`). Tool executions are never retried by the gateway; the orchestrator decides, and consequential actions are never retried automatically.
+| Kind | When | Tried again |
+|---|---|---|
+| Key | The key was not accepted | No |
+| No credit | No credit left, or a spending limit reached | No |
+| Busy | Too many requests, or the provider is overloaded | At most twice |
+| Network, Silent | No connection, a dropped one, or nothing received for 90 seconds | At most twice |
+| Model unavailable, Too long, Cut short | The model is not offered to this account; the conversation or the reply does not fit | No |
+| Declined | The model refused. No other model is tried on its own | No |
+| Rejected, Unexpected | The provider did not accept the request, or answered in a way the adapter does not know | No |
+| Stopped | The person stopped it | No |
+
+A wait the provider names is kept, up to 30 seconds; for a longer one the person is told it is busy. Model calls have no side effects, so repeating one is safe. The gateway never runs tools; the orchestrator does, and consequential actions are never repeated automatically.
 
 ## 7. Speed and cost
 
 - **Prompt caching.** The system prompt and tool list are identical on every turn of the agent loop. Anthropic caching is turned on with cache markers on that prefix; OpenAI and Gemini cache long identical prefixes implicitly, so the order is kept fixed. This cuts both latency and cost on every turn after the first.
-- **Streaming.** Text streams to the panel; the first tool call starts executing as soon as its arguments are complete, while the model may still be writing.
+- **Streaming.** Text streams to the panel; tool calls are handed over only when the whole reply has ended properly (D-038).
 - **Small context.** Pruned snapshots, results trimmed to what the next step needs.
 - **Usage.** Token counts from each response are stored per provider, model and day. Costs are shown only as estimates and only where a price table is maintained; prices change, so they are not hard-coded in the first release.
 
 ## 8. Defaults and recommendations
 
-The model list comes from the provider. EsyPilot marks a recommended model per provider for speed with reliable tool calling; for Anthropic that is the current Haiku or Sonnet generation (Haiku 5.5 or Sonnet 5.5 at the time of writing). The person's choice always wins.
+The model list comes from the provider. EsyPilot marks a recommended model per provider for speed with reliable tool calling; for Anthropic that is Claude Sonnet 5.6 at the time of writing, for OpenAI GPT-6.2 Sol, for Gemini 3.8 Flash. The person's choice always wins.
 
 ## 9. Privacy
 

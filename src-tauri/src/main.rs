@@ -4,6 +4,8 @@
 #[macro_use]
 mod logs;
 mod automation;
+#[allow(dead_code)] // the provider screen uses it from step 5 of the Milestone 3 plan
+mod gateway;
 mod keyhook;
 mod overlay;
 mod selftest;

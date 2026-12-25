@@ -13,7 +13,7 @@ An EsyAI product. Separate from EsyType.
 | 0 Discovery and architecture | Approved |
 | 1 Desktop foundation | Approved; manual checks for Esc twice and the shortcut open |
 | 2 Windows automation foundation | Approved; Outlook spike and other items open |
-| 3 Cloud AI foundation | [Plan](docs/milestones/m3-plan.md) waiting for approval; nothing built |
+| 3 Cloud AI foundation | In progress ([plan](docs/milestones/m3-plan.md) approved) |
 | 4 to 9 | Not started |
 
 ## Read this first

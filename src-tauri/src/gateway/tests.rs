@@ -1,0 +1,314 @@
+//! The gateway against a small server on this PC that answers, fails and stalls as told. Its replies are written by
+//! hand: they test our side of the connection and say nothing about the real providers.
+use super::*;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+const TOOLS: &str = include_str!("samples/anthropic-tools.sse");
+
+enum Act {
+    Send(Vec<u8>),
+    Wait(u64),
+    /// Notes when the other side closes the connection.
+    WatchClose,
+}
+
+struct Server {
+    address: String,
+    /// Each request as received, and "closed".
+    seen: Arc<Mutex<Vec<(Instant, String)>>>,
+}
+
+impl Server {
+    fn requests(&self) -> Vec<String> {
+        self.seen.lock().unwrap().iter().map(|s| s.1.clone()).filter(|s| s != "closed").collect()
+    }
+}
+
+/// One connection per answer, in order, each on its own thread; then nobody listens any more.
+fn serve(answers: Vec<Vec<Act>>) -> Server {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", l.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for acts in answers {
+            let (mut s, _) = l.accept().unwrap();
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+                loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_string();
+                    let length = text.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok()).unwrap_or(0);
+                    if n == 0 || text.find("\r\n\r\n").is_some_and(|i| got.len() >= i + 4 + length) {
+                        log.lock().unwrap().push((Instant::now(), text));
+                        break;
+                    }
+                }
+                for a in acts {
+                    match a {
+                        Act::Send(b) => {
+                            let _ = s.write_all(&b);
+                        }
+                        Act::Wait(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                        Act::WatchClose => {
+                            let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                            if matches!(s.read(&mut buf), Ok(0)) || s.write_all(b"x").is_err() {
+                                log.lock().unwrap().push((Instant::now(), "closed".into()));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    Server { address, seen }
+}
+
+fn ok(body: &str) -> Vec<Act> {
+    vec![Act::Send(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{body}").into_bytes())]
+}
+
+fn fail(status: u16, headers: &str, body: &str) -> Vec<Act> {
+    vec![Act::Send(format!("HTTP/1.1 {status} X\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).into_bytes())]
+}
+
+fn error(status: u16, kind: &str) -> Vec<Act> {
+    fail(status, "request-id: req_123\r\n", &format!(r#"{{"type":"error","error":{{"type":"{kind}","message":"quotes invented-key-abcd"}}}}"#))
+}
+
+const KEY: &str = "invented-key-abcd";
+
+fn provider(address: &str) -> Provider {
+    let limits = http::Limits { connect: Duration::from_secs(2), silence: Duration::from_millis(400) };
+    let mut http = Http::new(address, limits).unwrap();
+    http.backoff = Duration::from_millis(10);
+    Provider { service: Service::Anthropic, http, key: Secret::new(KEY.into()).unwrap() }
+}
+
+fn conversation() -> Conversation {
+    let tool = Tool { name: "check".into(), description: "Checks a word".into(), schema: serde_json::json!({"type": "object"}) };
+    let mut c = Conversation::new(Service::Anthropic, "claude-haiku-5-5", "Be brief.", vec![tool]);
+    c.person("Say the word");
+    c
+}
+
+/// Sends once; the reply and the events seen on the way.
+fn send(p: &Provider, c: &Conversation) -> (Result<Reply, Error>, Vec<Event>) {
+    let (_keep, stop) = watch::channel(false);
+    let mut seen = Vec::new();
+    let r = tauri::async_runtime::block_on(p.send(c, 1000, |e| seen.push(e), stop));
+    (r, seen)
+}
+
+fn kind(answers: Vec<Vec<Act>>) -> (Kind, String, usize) {
+    let s = serve(answers);
+    let e = send(&provider(&s.address), &conversation()).0.unwrap_err();
+    (e.kind, e.detail, s.requests().len())
+}
+
+#[test]
+fn a_reply_with_tools_arrives_whole_and_goes_back_unchanged() {
+    let s = serve(vec![ok(TOOLS), ok(TOOLS)]);
+    let p = provider(&s.address);
+    let mut c = conversation();
+    let (r, seen) = send(&p, &c);
+    let r = r.unwrap();
+    assert_eq!(r.text, "Opening the café list 😀");
+    assert_eq!(seen, [Event::Text("Opening the caf".into()), Event::Text("é list 😀".into())]);
+    assert_eq!(r.calls.len(), 2);
+    assert_eq!(r.calls[0], ToolCall { id: "toolu_1".into(), name: "check".into(), args: Ok(serde_json::json!({"word": "moss"})) });
+    assert_eq!(r.calls[1].args, Ok(serde_json::json!({})), "a tool without arguments");
+    assert_eq!(r.usage, Usage { input: 625, output: 89, cache_read: 0, cache_write: 600 });
+
+    c.reply(&r);
+    c.results(vec![ToolResult { call_id: "toolu_1".into(), content: "yes".into(), is_error: false }, ToolResult { call_id: "toolu_2".into(), content: "no clock".into(), is_error: true }]);
+    send(&p, &c).0.unwrap();
+    let bodies: Vec<Value> = s.requests().iter().map(|r| serde_json::from_str(r.split_once("\r\n\r\n").unwrap().1).unwrap()).collect();
+    for same in ["model", "system", "tools"] {
+        assert_eq!(bodies[0][same], bodies[1][same]);
+    }
+    let sent = &bodies[1]["messages"];
+    assert_eq!(sent[0], bodies[0]["messages"][0], "the start of the conversation changed");
+    assert_eq!(sent[1]["content"][0], serde_json::json!({"type": "thinking", "thinking": "", "signature": "EqQBCgIYAhIM1gbcDa9GJwZA2b3hGgxB/+=="}));
+    assert_eq!(sent[1]["content"][2]["input"], serde_json::json!({"word": "moss"}));
+    // Compared as text: a tool call whose fields come back in another order is a changed conversation.
+    let order = |args: &str| {
+        let s = serve(vec![ok(&TOOLS.replace(r#""partial_json":"ss\"}"}"#, &format!(r#""partial_json":"ss\", {args}"}}"#))), ok(TOOLS)]);
+        let (p, mut c) = (provider(&s.address), conversation());
+        let r = send(&p, &c).0.unwrap();
+        c.reply(&r);
+        c.results(vec![]);
+        send(&p, &c).0.unwrap();
+        s.requests()[1].clone()
+    };
+    assert!(order(r#"\"b\": 1.0, \"a\": 2}"#).contains(r#""input":{"word":"moss","b":1.0,"a":2}"#));
+    assert_eq!(sent[2]["content"][1], serde_json::json!({"type": "tool_result", "tool_use_id": "toolu_2", "content": "no clock", "is_error": true}));
+    assert!(s.requests()[0].contains(&format!("x-api-key: {KEY}")) && s.requests()[0].contains("anthropic-version: 2026-10-21"));
+}
+
+#[test]
+fn events_survive_being_cut_at_every_byte() {
+    let read = |pieces: &[&[u8]]| {
+        let (mut l, mut all) = (http::Lines::default(), Vec::new());
+        for p in pieces {
+            l.buffer.extend_from_slice(p);
+            while let Some(e) = l.event() {
+                all.push(e);
+            }
+        }
+        all
+    };
+    for text in [TOOLS.replace("\r\n", "\n"), TOOLS.replace("\r\n", "\n").replace('\n', "\r\n")] {
+        let whole = read(&[text.as_bytes()]);
+        assert_eq!(whole.len(), 19);
+        for i in 0..text.len() {
+            let (a, b) = text.as_bytes().split_at(i);
+            assert_eq!(read(&[a, b]), whole, "cut at {i}");
+        }
+        assert_eq!(read(&text.as_bytes().chunks(1).collect::<Vec<_>>()), whole);
+    }
+    assert_eq!(read(&[b": note\ndata: a\ndata:b\n\n\n\ndata: lost"]), ["a\nb"], "comments, two lines, and an event without its end");
+}
+
+#[test]
+fn each_failure_has_its_own_kind_and_only_passing_ones_are_retried() {
+    let five = |f: fn() -> Vec<Act>| (0..5).map(|_| f()).collect::<Vec<_>>();
+    for (answers, want, requests) in [
+        (five(|| error(401, "authentication_error")), Kind::Key, 1),
+        (five(|| error(402, "billing_error")), Kind::NoCredit, 1),
+        (five(|| fail(429, "", r#"{"error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}}"#)), Kind::NoCredit, 1),
+        (five(|| error(404, "not_found_error")), Kind::ModelUnavailable, 1),
+        (five(|| error(413, "request_too_large")), Kind::TooLong, 1),
+        (five(|| error(400, "invalid_request_error")), Kind::Rejected, 1),
+        (five(|| error(429, "rate_limit_error")), Kind::Busy, 3),
+        (five(|| error(529, "overloaded_error")), Kind::Busy, 3),
+        (five(|| fail(503, "", "<html>not JSON</html>")), Kind::Busy, 3),
+        (five(|| fail(500, "x-should-retry: false\r\n", "")), Kind::Busy, 1),
+        (five(|| fail(429, "retry-after: 3600\r\n", "")), Kind::Busy, 1),
+        (five(|| ok("data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n")), Kind::Busy, 3),
+        (five(|| vec![Act::Wait(1500)]), Kind::Silent, 3),
+        (five(|| ok(&TOOLS[..TOOLS.len() / 2])), Kind::Network, 3),
+        (five(|| ok("data: nonsense\n\n")), Kind::Unexpected, 1),
+    ] {
+        let (k, detail, n) = kind(answers);
+        assert_eq!((k, n), (want, requests), "{detail}");
+        assert!(!detail.contains("invented"), "the provider's message reached the log: {detail}");
+    }
+    assert_eq!(kind(vec![error(400, "invalid_request_error")]).1, "400 invalid_request_error  req_123");
+}
+
+#[test]
+fn a_named_wait_is_kept_and_a_retried_reply_starts_again() {
+    let s = serve(vec![fail(429, "retry-after: 1\r\n", ""), ok(&TOOLS[..TOOLS.find("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2").unwrap()]), ok(TOOLS)]);
+    let (r, seen) = send(&provider(&s.address), &conversation());
+    assert_eq!(r.unwrap().text, "Opening the café list 😀", "nothing of the lost reply is left in the new one");
+    assert_eq!(seen[0], Event::Restarted);
+    assert_eq!(seen.iter().filter(|e| **e == Event::Restarted).count(), 2);
+    let at: Vec<Instant> = s.seen.lock().unwrap().iter().map(|s| s.0).collect();
+    assert!(at[1] - at[0] >= Duration::from_secs(1), "waited {:?}", at[1] - at[0]);
+}
+
+#[test]
+fn tools_are_never_handed_over_from_a_reply_that_did_not_end_with_them() {
+    for (stop, want) in [("max_tokens", Kind::CutShort), ("refusal", Kind::Declined), ("model_context_window_exceeded", Kind::TooLong), ("end_turn", Kind::Unexpected), ("schema_enforcement_failed", Kind::Unexpected), ("something_new", Kind::Unexpected)] {
+        let body = TOOLS.replace(r#""stop_reason":"tool_use""#, &format!(r#""stop_reason":"{stop}""#));
+        assert_eq!(kind(vec![ok(&body)]).0, want, "{stop}");
+    }
+    let open = TOOLS.replace(r#"{"type":"content_block_stop","index":2}"#, r#"{"type":"ping"}"#);
+    assert_eq!(kind(vec![ok(&open)]).0, Kind::Unexpected, "a call that never ended");
+}
+
+#[test]
+fn unreadable_arguments_come_back_as_an_error_not_a_call() {
+    for (cut, raw) in [(r#"ss"}"#, r#"{"word": "moss"#), (r#"ss"} x"#, r#"{"word": "moss"} x"#)] {
+        let json = |s: &str| s.replace('"', "\\\"");
+        let end = if cut.ends_with('x') { json(cut) } else { "ss".into() };
+        let s = serve(vec![ok(&TOOLS.replace(&json(r#"ss"}"#), &end))]);
+        let r = send(&provider(&s.address), &conversation()).0.unwrap();
+        assert_eq!(r.calls[0].args, Err(raw.to_string()));
+        assert_eq!(r.sealed[2]["input"], serde_json::json!({"INVALID_JSON": raw}));
+    }
+}
+
+#[test]
+fn stopping_closes_the_connection_at_once_and_nothing_follows() {
+    let mut acts = ok(TOOLS.split("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}").next().unwrap());
+    acts.push(Act::WatchClose);
+    let s = serve(vec![acts]);
+    let p = provider(&s.address);
+    let c = conversation();
+    let (tx, stop) = watch::channel(false);
+    let pressed = Mutex::new(None);
+    let mut seen = 0;
+    let r = tauri::async_runtime::block_on(p.send(
+        &c,
+        1000,
+        |_| {
+            seen += 1;
+            if seen == 2 {
+                *pressed.lock().unwrap() = Some(Instant::now());
+                tx.send(true).unwrap();
+            }
+        },
+        stop,
+    ));
+    let pressed = pressed.lock().unwrap().unwrap();
+    assert!(pressed.elapsed() < Duration::from_millis(100), "took {:?}", pressed.elapsed());
+    assert_eq!((r.unwrap_err().kind, seen), (Kind::Stopped, 2));
+    std::thread::sleep(Duration::from_millis(200));
+    let log = s.seen.lock().unwrap();
+    let closed = log.iter().find(|s| s.1 == "closed").expect("the connection stayed open").0;
+    assert!(closed - pressed < Duration::from_millis(100), "closed after {:?}", closed - pressed);
+}
+
+#[test]
+fn a_stop_before_sending_sends_nothing_and_a_lost_stop_switch_counts_as_stop() {
+    let s = serve(vec![ok(TOOLS)]);
+    let p = provider(&s.address);
+    let (tx, stop) = watch::channel(true);
+    assert_eq!(tauri::async_runtime::block_on(p.send(&conversation(), 10, |_| {}, stop.clone())).unwrap_err().kind, Kind::Stopped);
+    tx.send(false).unwrap();
+    drop(tx);
+    assert_eq!(tauri::async_runtime::block_on(p.send(&conversation(), 10, |_| {}, stop)).unwrap_err().kind, Kind::Stopped);
+    assert!(s.requests().is_empty());
+}
+
+#[test]
+fn a_key_goes_only_to_the_address_it_was_given_for() {
+    for (address, want) in [
+        ("https://api.example.com", Some(false)),
+        ("http://127.0.0.1:8080", Some(true)),
+        ("http://localhost:1", Some(true)),
+        ("http://api.example.com", None),
+        ("http://127.0.0.1.example.com", None),
+        ("http://localhost@example.com", None),
+        ("https://name:word@example.com", None),
+        ("ftp://127.0.0.1", None),
+        ("file:///C:/x", None),
+        ("nonsense", None),
+    ] {
+        assert_eq!(http::allowed(address), want, "{address}");
+    }
+    let other = serve(vec![ok(TOOLS)]);
+    let first = serve(vec![fail(307, &format!("location: {}/v1/messages\r\n", other.address), "")]);
+    assert_eq!(send(&provider(&first.address), &conversation()).0.unwrap_err().kind, Kind::Unexpected);
+    assert!(other.requests().is_empty(), "the redirect was followed");
+}
+
+#[test]
+fn the_model_list_is_read_and_a_refused_key_says_so() {
+    let list = r#"{"data":[{"id":"claude-haiku-5-5","display_name":"Claude Haiku 5.5","max_input_tokens":1000000,"max_tokens":128000,"new_field":1},{"id":"other","max_input_tokens":null}],"has_more":false}"#;
+    let s = serve(vec![fail(200, "", list), error(401, "authentication_error")]);
+    let p = provider(&s.address);
+    let (_keep, stop) = watch::channel(false);
+    let models = tauri::async_runtime::block_on(p.models(stop.clone())).unwrap();
+    assert_eq!(models[0], Model { id: "claude-haiku-5-5".into(), name: "Claude Haiku 5.5".into(), context: Some(1_000_000), max_output: Some(128_000) });
+    assert_eq!(models[1].name, "other");
+    let e = tauri::async_runtime::block_on(p.models(stop)).unwrap_err();
+    assert_eq!(e.kind, Kind::Key);
+    assert!(!format!("{e} {e:?}").contains("invented"));
+}
