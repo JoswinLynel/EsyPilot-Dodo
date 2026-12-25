@@ -419,7 +419,7 @@ The owner chose option (a). Raw Input pointer events (moves, clicks, wheel) with
 | Mouse hook gone, no pointer input | Not tested by itself | Stopped by the heartbeat, 105–195 ms in the first trial of each run (limit 220 ms), all 12 trials passed |
 
 - The first case was a diagnostic and is now a pass or fail check, `mouse_moves_swallowed_by_another_hook_stop_typing`. The second is a new check, `mouse_hook_lost_unnamed_moves_stop_typing`. `watch_mouse_hook_lost_stops_typing` keeps its criterion but no longer sends pointer moves, because those would now stop typing before the heartbeat could.
-- The moves in these checks are sent by software. The person's own touchpad has not been tried with this change yet: that is the manual interruption test, to be repeated.
+- The moves in these checks are sent by software. The owner's own test on this build is below.
 
 ### A fault found and fixed on the way
 
@@ -433,6 +433,19 @@ In the first run, 1 of 3 trials of `keys_stop_on_other_input_click` failed. Typi
 | `m2-unnamed-2`, `-3`, `-4` (with the fix) | 66 passed, 1 FAILED each: `apps_focus_window` |
 
 `apps_focus_window` is the open item below. It failed in the same way before this change, but it has now failed in six runs in a row, so it is no longer only occasional. 27 unit tests pass.
+
+### The owner's interruption test, repeated (25 December 2026)
+
+Run `manual-interrupt-20261225-023530`, on this build, on mains power. The success criteria are unchanged. All three tests passed:
+
+| Test | Result | Stopped after | Characters after the stop | Typing noticed after |
+|---|---|---|---|---|
+| Key press | Attempt 1 failed, attempt 2 passed | 48, then 24 characters | 0 | 0.8 ms, then 1.4 ms |
+| Click | Passed on attempt 1 | 24 characters | 0 | 1.6 ms |
+| Movement | Passed on attempt 1 | 20 characters | 0 | 0.4 ms |
+
+- **Why the first key attempt failed.** Typing stopped as it should, but the field did not hold exactly the 48 characters EsyPilot sent. The test window's own record shows a click on it and then a full Enter press in it, about 2.4 s before that typing began, after the test had emptied the field. In the other attempts Enter went to the instruction box and only its release reached the test window. So the field most likely held an extra line break from that Enter. The field's content is not recorded, so this is the likely cause, not a proven one.
+- **What this run does not show.** In all four attempts the hook saw the person's input and gave the reason. So the new stop, by Raw Input alone, was not exercised by hand. The evidence for it is the automatic checks above.
 
 ### Limits that remain
 
@@ -542,8 +555,7 @@ The owner approved plan item 3 ("OK for the tests to open their own Excel instan
 - `apps_focus_window` depends on Windows letting a background program bring a window to the front. It failed for a stretch on 20 December, for the previous build as well as this one (third review fix), and in each of the last six complete runs (22–25 December). The focus tool needs a reliable, permitted way to come to the front before Milestone 4 uses it.
 
 - Step 10: the Outlook spike, then its report (go, go with Graph, or rethink).
-- The manual interruption test passed in runs 2 and 3 (21 December). Run 1's lost input is unexplained: it never reached Windows, and whether it was given as asked could not be checked (fifth review).
-- The manual interruption test needs repeating by the owner, because when automation stops has changed since runs 2 and 3 (after the sixth review).
+- The manual interruption test passed in runs 2 and 3 (21 December) and again on the current build (25 December). Run 1's lost input is unexplained: it never reached Windows, and whether it was given as asked could not be checked (fifth review).
 - A real external mouse has not been tested: none has been connected to this PC (sixth review).
 - `snapshot_time` misses its 300 ms target when the PC runs on battery at reduced processor speed (310 and 330 ms); on mains power it measured 86 ms (sixth review).
 - A keyboard hook in another program can hide keys from Raw Input on this PC, against D-034's assumption (fourth review). No running program did so in the three runs; what EsyPilot should do if one does is not decided.
