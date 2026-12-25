@@ -356,7 +356,7 @@ New check `watch_mouse_hook_lost_stops_typing` (passes, 3 of 3 trials) removes o
 |---|---|---|
 | A hook or Raw Input is missing when typing starts | Refuses to type | `watch_missing_refuses_typing`, `watch_raw_missing_refuses_typing`, `watch_mouse_hook_missing_refuses_typing` |
 | A hook or Raw Input stops working during typing | Stops within two heartbeats, 110–196 ms in the recorded trials (limit 220 ms) | `watch_lost_stops_typing`, `watch_raw_lost_stops_typing`, `watch_mouse_hook_lost_stops_typing` |
-| Another program's mouse hook, called before EsyPilot's, swallows the person's moves but lets the heartbeat through | **Does not stop** | New diagnostic `mouse_swallowed_before_esypilots_hook` |
+| Another program's mouse hook, called before EsyPilot's, swallows the person's moves but lets the heartbeat through | **Did not stop** (fixed since, next section) | New diagnostic `mouse_swallowed_before_esypilots_hook` |
 
 - **The gap, measured, the same in all three runs.** While EsyPilot typed, a helper standing in for another program installed its mouse hook and swallowed 10 marked pointer moves:
   - EsyPilot's mouse hook saw none;
@@ -364,7 +364,7 @@ New check `watch_mouse_hook_lost_stops_typing` (passes, 3 of 3 trials) removes o
   - the heartbeat was answered throughout;
   - typing ran to the end, 2,000 of 2,000 characters.
 - **No program on this PC was seen doing this.** In all four manual runs the hook saw everything the other watchers saw (question 3). The keyboard has the same gap, found in the fourth review.
-- **Not decided, and not built**, because each option is a change to when automation stops:
+- **Options.** None was built in this review, because each changes when automation stops. The owner has since chosen (a): see the next section.
   - (a) Under D-033's rule that anything not positively EsyPilot's must stop automation, also stop on Raw Input pointer events that carry no tag. The hook already stops for such events when it sees them, so this changes only the case where the hook did not. The recordings show no harmless event that would cause a false stop: every untagged pointer event in them was the person's. Because Raw Input can be late, a stop that depends on it alone could come up to about 85 ms after the movement.
   - (b) Stop only when Raw Input sees pointer movement the hook did not. This is a new detection mechanism, and it would have to wait out Raw Input's delay before it could tell a hidden move from a late one.
   - (c) Keep the current behaviour and record the gap as a known limit.
@@ -402,6 +402,43 @@ It writes `result.json` and `diagnostic.json` to `runs\mouse-check-<time>`, in i
 - how many presses and pointer changes the mouse hook missed, against Windows' state and the test window.
 
 Nothing passes or fails.
+
+## After the sixth review: untagged pointer events stop automation (25 December 2026)
+
+The owner chose option (a). Raw Input pointer events (moves, clicks, wheel) with no device and no EsyPilot tag now stop automation, as the mouse hook already did for such events. The sixth review above is left as it was measured, before this change.
+
+- **What changed.** `classify_raw` in `keyhook.rs` separates untagged pointer events (`Unnamed`) from untagged key events. The first now stop an open session. Key events are unchanged: the keyboard hook stops for them, and Raw Input stops for keys from a real keyboard.
+- **The words.** Raw Input cannot tell a touchpad from another program, so when it alone sees the event the reason is neutral: "the mouse moved, so EsyPilot stopped".
+
+### What the tests show
+
+| Case | Before | Now |
+|---|---|---|
+| Another program's hook swallows the pointer moves, heartbeat still answered | Typed 2,000 of 2,000 characters | Stopped in all 12 trials (4 runs), at most 1 character after the stop |
+| Mouse hook gone, untagged moves still arriving | Stopped by the heartbeat, 110–196 ms | Stopped by Raw Input: the first trial of each run took 0.2–1.2 ms, all 12 trials passed |
+| Mouse hook gone, no pointer input | Not tested by itself | Stopped by the heartbeat, 105–195 ms in the first trial of each run (limit 220 ms), all 12 trials passed |
+
+- The first case was a diagnostic and is now a pass or fail check, `mouse_moves_swallowed_by_another_hook_stop_typing`. The second is a new check, `mouse_hook_lost_unnamed_moves_stop_typing`. `watch_mouse_hook_lost_stops_typing` keeps its criterion but no longer sends pointer moves, because those would now stop typing before the heartbeat could.
+- The moves in these checks are sent by software. The person's own touchpad has not been tried with this change yet: that is the manual interruption test, to be repeated.
+
+### A fault found and fixed on the way
+
+In the first run, 1 of 3 trials of `keys_stop_on_other_input_click` failed. Typing stopped, 1 character after the click, but Raw Input had reported the click before the hook did, so the reason was the neutral one instead of "another program sent a mouse click". The hook does not always come first, as had been assumed. The hook's reason now replaces the neutral one, and a stopped session waits up to 20 ms for it. Nothing is sent during that wait. The check is unchanged, and passed all 9 trials in the next three runs. Those runs do not record how often Raw Input came first.
+
+### Runs (mains power, without real apps)
+
+| Run | Result |
+|---|---|
+| `m2-unnamed-1` | 65 passed, 2 FAILED: `keys_stop_on_other_input_click` (above) and `apps_focus_window` |
+| `m2-unnamed-2`, `-3`, `-4` (with the fix) | 66 passed, 1 FAILED each: `apps_focus_window` |
+
+`apps_focus_window` is the open item below. It failed in the same way before this change, but it has now failed in six runs in a row, so it is no longer only occasional. 27 unit tests pass.
+
+### Limits that remain
+
+- A stop that depends on Raw Input alone can come up to about 85 ms after the movement (sixth review, question 3).
+- Another program's keyboard hook can still hide keys from both watchers. That is not decided.
+- A real external mouse is still untested.
 
 ## 1. What was built
 
@@ -502,13 +539,13 @@ The owner approved plan item 3 ("OK for the tests to open their own Excel instan
 
 ## 6. Open items
 
-- `apps_focus_window` depends on Windows letting a background program bring a window to the front. It failed for a stretch on 20 December, for the previous build as well as this one (third review fix). The focus tool needs a reliable, permitted way to come to the front before Milestone 4 uses it.
+- `apps_focus_window` depends on Windows letting a background program bring a window to the front. It failed for a stretch on 20 December, for the previous build as well as this one (third review fix), and in each of the last six complete runs (22–25 December). The focus tool needs a reliable, permitted way to come to the front before Milestone 4 uses it.
 
 - Step 10: the Outlook spike, then its report (go, go with Graph, or rethink).
 - The manual interruption test passed in runs 2 and 3 (21 December). Run 1's lost input is unexplained: it never reached Windows, and whether it was given as asked could not be checked (fifth review).
-- Raw Input classes the touchpad's events (no device) as another program's, so for the touchpad only the mouse hook stops automation (fourth to sixth reviews). A real external mouse has not been tested: none has been connected to this PC (sixth review).
+- The manual interruption test needs repeating by the owner, because when automation stops has changed since runs 2 and 3 (after the sixth review).
+- A real external mouse has not been tested: none has been connected to this PC (sixth review).
 - `snapshot_time` misses its 300 ms target when the PC runs on battery at reduced processor speed (310 and 330 ms); on mains power it measured 86 ms (sixth review).
-- Another program's mouse hook placed before EsyPilot's can swallow the person's pointer moves without typing stopping; measured in the sixth review, with three options and none chosen.
 - A keyboard hook in another program can hide keys from Raw Input on this PC, against D-034's assumption (fourth review). No running program did so in the three runs; what EsyPilot should do if one does is not decided.
 - Milestone 1 manual checks: Esc twice with EsyPilot in front, and Win+Alt+Space against the Start menu (`docs/testing/m1-manual-checks.md`).
 - The approval card and the grant screens arrive with the agent (Milestone 4); until then nothing can approve an R2 action or grant an app.
@@ -519,7 +556,7 @@ D-030, D-031 and D-032 were accepted with the plan. D-033 (only EsyPilot's own i
 
 ## Appendix: test inventory
 
-**Automation test** (`esypilot --automation-test <file> [--real-apps]`): 69 checks and 4 diagnostics, 73 entries in its result file (69 after the fourth review, 66 after the third review fix, 61 after the second, 56 after the first, 55 before it).
+**Automation test** (`esypilot --automation-test <file> [--real-apps]`): 71 checks and 3 diagnostics, 74 entries in its result file (73 after the sixth review, 69 after the fourth review, 66 after the third review fix, 61 after the second, 56 after the first, 55 before it).
 
 | Area | Checks |
 |---|---|
@@ -531,16 +568,16 @@ D-030, D-031 and D-032 were accepted with the plan. D-033 (only EsyPilot's own i
 | Snapshots (7) | snapshot_has_every_control, snapshot_reads_state_and_text, snapshot_never_reads_passwords, snapshot_ids_in_order, snapshot_time, snapshot_finds_elements_again, snapshot_stale_when_gone |
 | Control tools and gate (12) | tool_set_text_reads_back, tool_refuses_read_only_disabled_password, tool_invoke_verified, tool_toggle_verified, tool_select_verified, tool_expand_collapse_verified, tool_navigate_menu_verified, tool_focus_and_focused_control, tool_read_text, tool_consequential_refused_without_approval, tool_dialog_opens_and_closes, tool_needs_app_permission |
 | Keyboard and mouse (8) | keys_type_unicode_reads_back, keys_chord_then_type, keys_type_line_breaks, keys_refuse_password_and_enter_on_send, keys_no_leak_when_window_changes, keys_no_leak_when_focus_moves, mouse_click_and_pointer_returns, mouse_refuses_consequential (the review fix replaced keys_stop_when_window_changes with the two no-leak checks) |
-| Stopping and the input watch (10) | keys_stop_on_other_input_key, keys_stop_on_other_input_click, watch_lost_stops_typing, watch_missing_refuses_typing, watch_raw_lost_stops_typing, watch_raw_missing_refuses_typing, watch_mouse_hook_lost_stops_typing, watch_mouse_hook_missing_refuses_typing, watch_raw_input_registered, mouse_own_events_distinguishable |
+| Stopping and the input watch (12) | keys_stop_on_other_input_key, keys_stop_on_other_input_click, watch_lost_stops_typing, watch_missing_refuses_typing, watch_raw_lost_stops_typing, watch_raw_missing_refuses_typing, watch_mouse_hook_lost_stops_typing, watch_mouse_hook_missing_refuses_typing, mouse_hook_lost_unnamed_moves_stop_typing, mouse_moves_swallowed_by_another_hook_stop_typing, watch_raw_input_registered, mouse_own_events_distinguishable |
 | Data isolation (1) | tests_refuse_the_persons_data_folder |
 | Input diagnostic (2) | diagnostic_witnesses_see_input, diagnostic_reads_devices_and_settings |
 | OCR (2) | ocr_reads_known_text, ocr_refuses_closed_window |
 | Files (3) | files_search_in_granted_folder, files_refuse_outside_and_programs, files_recent_items_listed |
 | Inspector (2) | inspector_redacts_content, inspector_unknown_target |
 | Real apps, only with `--real-apps` (4) | real_explorer_snapshot, real_explorer_closed_only_its_window, real_excel_snapshot, real_excel_quit_only_its_instance |
-| Diagnostics, no pass or fail (4) | diag_person_input_during_test, diag_leak_without_gate (the old typing path, counted only, to show the root cause), hook_order_check, mouse_swallowed_before_esypilots_hook |
+| Diagnostics, no pass or fail (3) | diag_person_input_during_test, diag_leak_without_gate (the old typing path, counted only, to show the root cause), hook_order_check |
 
-A routine run leaves out the 4 real-app checks and records one `real_apps` entry marked skipped ("not requested"): 65 checks, 1 skipped, 4 diagnostics, 70 entries. The last run in which every check passed was m2-diag-6 (21 Dec, 62 checks, before the sixth review); the sixth review lists what failed since. `--real-apps` was not run again in the sixth review.
+A routine run leaves out the 4 real-app checks and records one `real_apps` entry marked skipped ("not requested"): 67 checks, 1 skipped, 3 diagnostics, 71 entries. The last run in which every check passed was m2-diag-6 (21 Dec, 62 checks, before the sixth review); the sixth review and the section after it list what failed since. `--real-apps` has not been run again since.
 
 **Manual interruption test** (`scripts\interrupt-test.ps1`, run by the owner): environment, input_devices, touchpad_settings, hook_order_check, calibration_with_esypilot_box_in_front, calibration_with_test_window_in_front, watch_heartbeat_off, watch_heartbeat_on, watch_heartbeat_without_key_release, watch_heartbeat_without_pointer_move, watch_heartbeat_on_external_mouse (records, no pass or fail), manual_key_stops_typing, manual_click_stops_typing, manual_move_stops_typing. Timelines in `diagnostic.json`.
 

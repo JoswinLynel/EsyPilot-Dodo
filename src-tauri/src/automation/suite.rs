@@ -500,13 +500,13 @@ pub fn run(app: AppHandle, out: PathBuf) {
                         // Mid-typing, the heartbeat must catch it and stop within two beats; before typing, nothing may be
                         // typed at all.
                         // The mouse hook alone (owner's mouse investigation, 21 December): it goes without EsyPilot being
-                        // told, as Windows removes a slow hook, while untagged pointer moves keep arriving with no device,
-                        // as the person's touchpad's do. Raw Input counts those as another program's, so only the
-                        // heartbeat can stop typing; the check shows it does, and records what Raw Input saw meanwhile.
-                        let switches: [(&str, &str, &str, fn(bool) -> bool, bool); 3] = [
+                        // told, as Windows removes a slow hook. With no input the heartbeat must stop typing; with
+                        // untagged pointer moves arriving without a device, as a touchpad's do, Raw Input must (D-034).
+                        let switches: [(&str, &str, &str, fn(bool) -> bool, bool); 4] = [
                             ("watch_lost_stops_typing", "watch_missing_refuses_typing", "hooks", crate::keyhook::gate::hooks_off_for_test, false),
                             ("watch_raw_lost_stops_typing", "watch_raw_missing_refuses_typing", "Raw Input", crate::keyhook::gate::raw_off_for_test, false),
-                            ("watch_mouse_hook_lost_stops_typing", "watch_mouse_hook_missing_refuses_typing", "the mouse hook", crate::keyhook::gate::mouse_hook_off_for_test, true),
+                            ("watch_mouse_hook_lost_stops_typing", "watch_mouse_hook_missing_refuses_typing", "the mouse hook", crate::keyhook::gate::mouse_hook_off_for_test, false),
+                            ("mouse_hook_lost_unnamed_moves_stop_typing", "", "the mouse hook", crate::keyhook::gate::mouse_hook_off_for_test, true),
                         ];
                         for (lost_name, missing_name, what, switch, moves) in switches {
                             let removed_at = std::sync::Arc::new(std::sync::Mutex::new((0u64, 0u64)));
@@ -534,7 +534,12 @@ pub fn run(app: AppHandle, out: PathBuf) {
                                 let field = read(&a_notes);
                                 let exact = field == digits[..(c.passed as usize).min(digits.len())];
                                 let limit = 2.0 * crate::keyhook::gate::HEARTBEAT.as_millis() as f64 + 20.0;
-                                let ok = off && restored && matches!(r, Err(ToolError::CannotWatch(_))) && exact && ms.is_some_and(|m| m <= limit);
+                                let right = match &r {
+                                    Err(ToolError::PersonActed(m)) => moves && m.contains("the mouse moved"),
+                                    Err(ToolError::CannotWatch(_)) => !moves,
+                                    _ => false,
+                                };
+                                let ok = off && restored && right && exact && ms.is_some_and(|m| m <= limit);
                                 wgood += ok as u32;
                                 if !ok || k == 1 {
                                     wlines.push(format!("trial {k}: {what} off {off}, back {restored}; stopped {ms:?} ms after (limit {limit} ms), {} characters typed after it; field exact {exact}; result {}{}",
@@ -543,6 +548,9 @@ pub fn run(app: AppHandle, out: PathBuf) {
                                 }
                             }
                             add!(lost_name, Some(wgood == 3), format!("{wgood} of 3 trials; {}", wlines.join("; ")));
+                            if missing_name.is_empty() {
+                                continue;
+                            }
                             clear(&a_notes);
                             let off = switch(true);
                             let refused = input::type_text(&permits, &a_notes, "abc");
@@ -570,52 +578,62 @@ pub fn run(app: AppHandle, out: PathBuf) {
                                 let raw_ok = raw.len() == 2 && raw.iter().all(|e| e.device == 0);
                                 ok &= hook_ok && raw_ok;
                                 lines.push(format!("{name} ({x:#x}): mouse hook saw {} moves, marked as sent by a program: {}; Raw Input saw {}, all with no device: {}; Raw Input classes them as {:?}",
-                                    hook.len(), hook.iter().all(|e| e.injected), raw.len(), raw.iter().all(|e| e.device == 0), gate::classify_raw(false, x as u32)));
+                                    hook.len(), hook.iter().all(|e| e.injected), raw.len(), raw.iter().all(|e| e.device == 0), gate::classify_raw(false, x as u32, gate::MOVE)));
                             }
                             add!("mouse_own_events_distinguishable", Some(ok), format!("{}. The person's pointer reaches Raw Input with no device too (manual runs), so in Raw Input only the tag tells EsyPilot's moves apart; the hook adds whether Windows marked a move as sent by a program", lines.join("; ")));
                         }
-                        // Owner's mouse investigation: what if another program's mouse hook, called before EsyPilot's,
-                        // swallows the person's pointer moves while EsyPilot types? A helper (--swallow-marked) stands in
-                        // for that program and swallows marked moves; EsyPilot's heartbeat is not swallowed, so it still
-                        // passes. Recorded, not judged: it shows what EsyPilot does today.
+                        // Another program's mouse hook, called before EsyPilot's, swallows the person's pointer moves while
+                        // EsyPilot types (owner's mouse investigation). A helper (--swallow-marked) stands in for that
+                        // program and swallows marked moves only, so the heartbeat still passes. Raw Input still sees the
+                        // moves and must stop the typing (D-034).
                         {
                             use crate::keyhook::gate;
-                            clear(&a_notes);
                             let ready = scratch.join("swallow-typing-ready.txt");
-                            let _ = std::fs::remove_file(&ready);
-                            let r2 = ready.clone();
-                            let h = when_typing(a_notes.clone(), Box::new(move || {
-                                let child = std::process::Command::new(std::env::current_exe().unwrap_or_default()).args(["--swallow-marked", "6"]).arg(&r2).spawn();
-                                let Ok(mut child) = child else { return false };
-                                let end = Instant::now() + std::time::Duration::from_secs(3);
-                                while !r2.exists() && Instant::now() < end {
-                                    std::thread::sleep(std::time::Duration::from_millis(10));
-                                }
-                                let installed = r2.exists();
-                                let before = gate::marked_counts();
-                                if installed {
-                                    for _ in 0..5 {
-                                        gate::send_mouse(gate::MARK);
-                                        std::thread::sleep(std::time::Duration::from_millis(100));
+                            let (mut good, mut lines) = (0, Vec::new());
+                            for k in 1..=3 {
+                                clear(&a_notes);
+                                let _ = std::fs::remove_file(&ready);
+                                let r2 = ready.clone();
+                                let h = when_typing(a_notes.clone(), Box::new(move || {
+                                    let child = std::process::Command::new(std::env::current_exe().unwrap_or_default()).args(["--swallow-marked", "3"]).arg(&r2).spawn();
+                                    let Ok(mut child) = child else { return false };
+                                    let end = Instant::now() + std::time::Duration::from_secs(3);
+                                    while !r2.exists() && Instant::now() < end {
+                                        std::thread::sleep(std::time::Duration::from_millis(10));
                                     }
-                                }
-                                let after = gate::marked_counts();
-                                *SWALLOWED.lock().unwrap() = [after[1] - before[1], after[3] - before[3]];
-                                let end = Instant::now() + std::time::Duration::from_secs(10);
-                                while !matches!(child.try_wait(), Ok(Some(_))) && Instant::now() < end {
-                                    std::thread::sleep(std::time::Duration::from_millis(50));
-                                }
-                                if let Ok(None) = child.try_wait() {
-                                    let _ = child.kill(); // only the helper this check started
-                                }
-                                installed
-                            }));
-                            let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(4));
-                            let installed = h.join().unwrap_or(false);
-                            let [hook, raw] = *SWALLOWED.lock().unwrap();
-                            let run = last_run();
-                            add!("mouse_swallowed_before_esypilots_hook", None, format!("helper's hooks installed during the typing: {installed}; 10 marked pointer moves sent; EsyPilot's mouse hook saw {hook}, Raw Input saw {raw} (no device, so counted as another program's); typing: {} with {} of {} characters typed; {}",
-                                match &r { Ok(_) => "went on to the end".to_string(), Err(e) => format!("stopped: {e:?}") }, c.passed, digits.len(), run.as_ref().map(|x| x.seen.describe()).unwrap_or_default()));
+                                    let installed = r2.exists();
+                                    let before = gate::marked_counts();
+                                    if installed {
+                                        for _ in 0..5 {
+                                            gate::send_mouse(gate::MARK);
+                                            std::thread::sleep(std::time::Duration::from_millis(100));
+                                        }
+                                    }
+                                    let after = gate::marked_counts();
+                                    *SWALLOWED.lock().unwrap() = [after[1] - before[1], after[3] - before[3]];
+                                    let end = Instant::now() + std::time::Duration::from_secs(10);
+                                    while !matches!(child.try_wait(), Ok(Some(_))) && Instant::now() < end {
+                                        std::thread::sleep(std::time::Duration::from_millis(50));
+                                    }
+                                    if let Ok(None) = child.try_wait() {
+                                        let _ = child.kill(); // only the helper this check started
+                                    }
+                                    installed
+                                }));
+                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(4));
+                                let installed = h.join().unwrap_or(false);
+                                let [hook, raw] = *SWALLOWED.lock().unwrap();
+                                let run = last_run();
+                                let field = read(&a_notes);
+                                let exact = field == digits[..(c.passed as usize).min(digits.len())];
+                                let after = run.as_ref().map(|x| x.typed_after_stop);
+                                let ok = installed && hook == 0 && raw == 10 && exact && after.is_some_and(|n| n <= 1) && (c.passed as usize) < digits.len()
+                                    && matches!(r, Err(ToolError::PersonActed(ref m)) if m.contains("the mouse moved"));
+                                good += ok as u32;
+                                lines.push(format!("trial {k}: helper's hooks installed {installed}; of 10 marked moves EsyPilot's mouse hook saw {hook}, Raw Input {raw}; {} of {} characters typed, {after:?} after the stop, field exact {exact}; result {}",
+                                    c.passed, digits.len(), match &r { Ok(_) => "typed to the end".to_string(), Err(e) => format!("{e:?}") }));
+                            }
+                            add!("mouse_moves_swallowed_by_another_hook_stop_typing", Some(good == 3), format!("{good} of 3 trials; {}", lines.join("; ")));
                         }
                         let before = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         let c = input::click(&permits, &sel(&sa, "apply"));

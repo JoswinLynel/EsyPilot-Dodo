@@ -7,7 +7,8 @@
 //! - Raw Input (D-034), beside the hooks: a hidden window on the same thread receives every keyboard and mouse event
 //!   from a real device, even in the background. Another program's mouse hook cannot hide a pointer move from it, but
 //!   on the development PC a keyboard hook that swallows a key hides it from Raw Input too (input diagnostic, 21 Dec).
-//!   An event from a device stops automation; EsyPilot's own events come from no device (and so do the touchpad's).
+//!   An event from a device stops automation. EsyPilot's own events come from no device, and so do the touchpad's, so
+//!   an untagged pointer event without a device stops it too.
 //!   Hardware Esc presses reach Esc twice this way.
 use std::sync::atomic::Ordering::{Relaxed, SeqCst};
 use std::sync::mpsc::{channel, Sender};
@@ -214,6 +215,10 @@ pub mod gate {
     pub const PERSON_WHEEL: u8 = 8;
     /// Added to a PERSON_ reason when Windows marked the event as sent by a program, not by hardware.
     pub const FROM_PROGRAM: u8 = 0x10;
+    /// Added to a PERSON_ reason when only Raw Input saw the event, without a device: a touchpad or another program.
+    pub const UNNAMED: u8 = 0x20;
+    /// How long a stopped session waits for the mouse hook to say who acted, when Raw Input saw the event first.
+    const NAMING: Duration = Duration::from_millis(20);
 
     // Kinds of input that is not EsyPilot's own.
     pub const KEY: usize = 0;
@@ -307,24 +312,30 @@ pub mod gate {
         super::PERSON.fetch_add(1, SeqCst);
         if ACTIVE.load(SeqCst) && !OBSERVE.load(SeqCst) {
             let why = [PERSON_KEY, PERSON_CLICK, PERSON_MOVE, PERSON_WHEEL][kind];
-            stop(if injected { why | FROM_PROGRAM } else { why });
+            let named = if injected { why | FROM_PROGRAM } else { why };
+            stop(named);
+            // Raw Input can report the same event first; the hook knows more about it, so its words replace those.
+            let _ = STOP.compare_exchange(why | UNNAMED, named, SeqCst, SeqCst);
         }
     }
 
     /// What a Raw Input event is. `device`: Windows named the device it came from (EsyPilot's own `SendInput` events and
     /// other programs' have none). `extra`: the event's extra information, EsyPilot's tag or heartbeat on its own.
+    /// Touchpads have no device either, so an untagged pointer event may be the person's: `Unnamed` stops a session too.
     #[derive(Debug, PartialEq, Eq)]
     pub enum Raw {
         Beat,
         Own,
         Program,
+        Unnamed,
         Person,
     }
-    pub fn classify_raw(device: bool, extra: u32) -> Raw {
+    pub fn classify_raw(device: bool, extra: u32, kind: usize) -> Raw {
         match (device, extra as usize) {
             (true, _) => Raw::Person, // a real keyboard, mouse or touchpad, whatever its extra information says
             (false, PROBE) => Raw::Beat,
             (false, TAG) => Raw::Own,
+            (false, _) if kind != KEY => Raw::Unnamed,
             (false, _) => Raw::Program,
         }
     }
@@ -381,8 +392,8 @@ pub mod gate {
         if extra as usize == MARK {
             marked(2 + (kind != KEY) as usize);
         }
-        let raw = classify_raw(device, extra);
-        if matches!(raw, Raw::Program | Raw::Person) || TRACE_ALL.load(SeqCst) {
+        let raw = classify_raw(device, extra, kind);
+        if matches!(raw, Raw::Program | Raw::Unnamed | Raw::Person) || TRACE_ALL.load(SeqCst) {
             let by = if device { "Raw Input, with a device" } else { "Raw Input, no device" };
             note(by, kind, key.map(|k| k.1).or(button_down), false, ri.header.hDevice.0 as isize, key.map(|k| k.0 as u32), extra as usize, delta.filter(|_| kind == MOVE));
         }
@@ -392,7 +403,14 @@ pub mod gate {
             }
             Raw::Own => {}
             Raw::Program => {
-                RAW[1][kind].fetch_add(1, SeqCst); // the hooks stop for these; counted here as evidence only
+                RAW[1][kind].fetch_add(1, SeqCst); // a key: the keyboard hook stops for it; counted here as evidence only
+            }
+            Raw::Unnamed => {
+                RAW[1][kind].fetch_add(1, SeqCst);
+                super::PERSON.fetch_add(1, SeqCst);
+                if ACTIVE.load(SeqCst) && !OBSERVE.load(SeqCst) {
+                    stop([PERSON_KEY, PERSON_CLICK, PERSON_MOVE, PERSON_WHEEL][kind] | UNNAMED);
+                }
             }
             Raw::Person => {
                 RAW[0][kind].fetch_add(1, SeqCst);
@@ -951,11 +969,16 @@ pub mod gate {
                     self.next_beat.set(Instant::now() + HEARTBEAT);
                 }
             }
-            let why = STOP.load(SeqCst);
-            if why != 0 {
-                let _ = SEEN_AT.compare_exchange(0, now_us(), SeqCst, SeqCst);
+            if STOP.load(SeqCst) == 0 {
+                return 0;
             }
-            why
+            let _ = SEEN_AT.compare_exchange(0, now_us(), SeqCst, SeqCst);
+            // Nothing is sent meanwhile: the caller, who sends, is waiting here.
+            let end = Instant::now() + NAMING;
+            while STOP.load(SeqCst) & UNNAMED != 0 && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            STOP.load(SeqCst)
         }
         /// The sender reports each character it has delivered, so a stop knows how many came after it.
         pub fn typed(&self, n: u64) {
@@ -1023,6 +1046,9 @@ pub mod gate {
             w if w == PERSON_CLICK | FROM_PROGRAM => "another program sent a mouse click",
             w if w == PERSON_MOVE | FROM_PROGRAM => "another program moved the mouse",
             w if w == PERSON_WHEEL | FROM_PROGRAM => "another program turned the mouse wheel",
+            w if w == PERSON_CLICK | UNNAMED => "a mouse button was pressed or released",
+            w if w == PERSON_MOVE | UNNAMED => "the mouse moved",
+            w if w == PERSON_WHEEL | UNNAMED => "the mouse wheel turned",
             _ => return None,
         })
     }
@@ -1106,13 +1132,21 @@ mod tests {
     #[test]
     fn raw_input_from_a_device_is_always_the_person() {
         use gate::{classify_raw, raw_mouse_kind, Raw};
-        assert_eq!(classify_raw(true, 0), Raw::Person);
-        assert_eq!(classify_raw(true, gate::TAG as u32), Raw::Person, "a device cannot pass for EsyPilot");
-        assert_eq!(classify_raw(true, gate::PROBE as u32), Raw::Person, "nor for its heartbeat");
-        assert_eq!(classify_raw(true, 0xFF51_5700), Raw::Person, "pen and touch signature");
-        assert_eq!(classify_raw(false, gate::PROBE as u32), Raw::Beat);
-        assert_eq!(classify_raw(false, gate::TAG as u32), Raw::Own);
-        assert_eq!(classify_raw(false, 0), Raw::Program);
+        for kind in [gate::KEY, gate::CLICK, gate::MOVE, gate::WHEEL] {
+            assert_eq!(classify_raw(true, 0, kind), Raw::Person);
+            assert_eq!(classify_raw(true, gate::TAG as u32, kind), Raw::Person, "a device cannot pass for EsyPilot");
+            assert_eq!(classify_raw(true, gate::PROBE as u32, kind), Raw::Person, "nor for its heartbeat");
+            assert_eq!(classify_raw(true, 0xFF51_5700, kind), Raw::Person, "pen and touch signature");
+            assert_eq!(classify_raw(false, gate::PROBE as u32, kind), Raw::Beat);
+            assert_eq!(classify_raw(false, gate::TAG as u32, kind), Raw::Own);
+        }
+        assert_eq!(classify_raw(false, 0, gate::KEY), Raw::Program);
+        for kind in [gate::CLICK, gate::MOVE, gate::WHEEL] {
+            assert_eq!(classify_raw(false, 0, kind), Raw::Unnamed, "a touchpad's events have no device");
+        }
+        for why in [gate::PERSON_CLICK, gate::PERSON_MOVE, gate::PERSON_WHEEL] {
+            assert!(gate::person_words(why | gate::UNNAMED).is_some(), "a stop without words would not reach the caller");
+        }
         assert_eq!(raw_mouse_kind(0x0001), gate::CLICK, "left button down");
         assert_eq!(raw_mouse_kind(0x0200), gate::CLICK, "fifth button up");
         assert_eq!(raw_mouse_kind(0x0400), gate::WHEEL);
