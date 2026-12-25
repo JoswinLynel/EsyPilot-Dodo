@@ -21,11 +21,6 @@ impl Secret {
     pub(super) fn expose(&self) -> &str {
         &self.0
     }
-
-    /// Enough to recognise a key by. A short one shows nothing: four characters would be too much of it.
-    pub fn last_four(&self) -> &str {
-        if self.0.len() >= 16 { &self.0[self.0.len() - 4..] } else { "" }
-    }
 }
 
 impl Drop for Secret {
@@ -144,12 +139,10 @@ mod tests {
     }
 
     #[test]
-    fn what_cannot_be_a_key_is_refused_and_short_keys_show_nothing() {
+    fn what_cannot_be_a_key_is_refused() {
         for bad in ["", "   ", "two words", "caf\u{e9}-key", "line\nbreak"] {
             assert!(Secret::new(bad.into()).is_none(), "{bad:?}");
         }
         assert!(Secret::new("k".repeat(CRED_MAX_CREDENTIAL_BLOB_SIZE as usize + 1)).is_none());
-        assert_eq!(Secret::new("invented-key-abcd".into()).unwrap().last_four(), "abcd");
-        assert_eq!(Secret::new("short-key".into()).unwrap().last_four(), "");
     }
 }

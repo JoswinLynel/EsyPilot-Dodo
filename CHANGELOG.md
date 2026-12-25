@@ -8,7 +8,8 @@
 - Step 1: `reqwest` with `rustls` and `ring`; the gateway's internal types with a conversation that can only be added to; the gateway document corrected.
 - Step 2: provider keys in Windows Credential Manager, tied to the address they were saved for. A run with its own data folder uses its own names and cannot reach the person's keys.
 - Step 3: the HTTPS connection: plain http only to this PC, redirects never followed, time limits, streamed replies, at most two retries, and a stop that closes the connection at once.
-- Step 4: the Anthropic adapter, written against samples from the documentation. These guide the work and are not evidence; recordings follow in step 6.
+- Step 4: the Anthropic adapter, written against samples from the documentation. These guide the work and are not evidence; recordings follow once there is a key.
+- Order changed by the owner: Gemini first, OpenAI second, the others on hold until there are keys. No part of a saved key is ever shown. Step 5's screen is drawn and waits for the owner's OK.
 
 ### After Milestone 2
 

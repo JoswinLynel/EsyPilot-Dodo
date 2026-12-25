@@ -1,6 +1,6 @@
 # Milestone 3 plan: cloud AI foundation
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-036 to D-041. Work is on the `milestone-3` branch; steps 1 to 4 are built, and step 4 is not yet proven against the real service. Still open: which providers the owner has API keys for (section 2, item 1).
+Status: **approved by the owner on 25 December 2026**, with decisions D-036 to D-041. Work is on the `milestone-3` branch; steps 1 to 4 are built, and step 4 is not yet proven against the real service. The owner has a Gemini key with prepaid credits and will get an OpenAI key later, so Gemini comes first and OpenAI second; Anthropic, OpenRouter and Groq wait until the owner has keys for them (D-040). Step 5's design is drawn and waits for the owner's OK.
 
 Scope from the [roadmap](roadmap.md#milestone-3-cloud-ai-foundation). Design from the [model gateway](../architecture/model-gateway.md), the [security model](../architecture/security-model.md) and the [testing strategy](../testing/strategy.md). The providers' documentation was read again on 25 December 2026 (risk R-14), and four points in the approved gateway design no longer hold. Section 4 lists them.
 
@@ -77,7 +77,7 @@ After approval, step 1 corrects the gateway document.
 
 1. The key is pasted into a password field in the main window and goes to Rust once, in one command. The field is cleared at once.
 2. Rust checks it with the provider's model list, which uses no tokens, then saves it in Credential Manager under `EsyPilot/<provider>/<id>`, for this Windows user on this PC.
-3. The window gets back "key saved" and the last four characters, never the key. There is no command that returns it.
+3. The window gets back that a key is saved and since when, never the key or any part of it. There is no command that returns it.
 4. **A key belongs to one address.** Changing the address of a compatible service asks for the key again. Only `https` is allowed, except to this PC itself. Redirects are not followed, so a key cannot be led elsewhere.
 5. "Remove key" deletes it from Credential Manager after asking.
 
@@ -121,6 +121,10 @@ Two short requests: the model is asked to call one harmless tool with a code wor
 
 Settings gets an "AI provider" section: provider, key, model, Test connection, and tokens used. Home shows the provider and model in place of "No AI provider yet", and still says that tasks come later. EsyPilot's own white and moss-green design applies (D-026). The unslop audit and the design are shown to the owner first (item 5). States to draw: none, checking, ready, key refused, no credit, offline, model cannot do tasks.
 
+The design is on the canvas "EsyPilot redesign", page "AI provider keys": eleven drawings, one per state. **Proposed; not built until the owner approves it.** Facts it rests on, from Google's documentation (25 December 2026):
+- Prepaid credits at zero stop every key of that billing account, with status 402. New credits can take a while to count; Google gives no time.
+- A new key can be refused with 401 for about a minute. Older keys without a restriction to the Gemini API are rejected.
+
 ## 7. Order of work
 
 Each step ends with its tests passing before the next starts.
@@ -131,11 +135,11 @@ Each step ends with its tests passing before the next starts.
 | 2 | Keys in Credential Manager, the `Secret` type | Save, read, replace and remove with invented keys under the test name; the owner's entries listed before and after are the same |
 | 3 | HTTPS, event reader, limits, cancelling, retries | A small test server on this PC: pieces cut at every byte, silence, a dropped connection, redirects refused, each error in section 5, never more than two retries, cancelled within 100 ms |
 | 4 | `anthropic` adapter | Samples from the documentation. These only guide the work and do **not** count as evidence |
-| 5 | Provider table, the screen (after the owner's OK) | Every state on screen; unslop check; keyboard only; the no-leak test (section 8) |
-| 6 | Anthropic live, first recordings | The owner saves the key and presses Test connection. Recordings replay in the unit tests; cache reads seen; pauses measured |
-| 7 | `openai` adapter, live, recordings | The same |
-| 8 | `gemini` adapter, live, recordings | The same |
-| 9 | `openai_compat` adapter, live, recordings | The same, on OpenRouter or Groq |
+| 5 | Provider table, the screen for Gemini and OpenAI (after the owner's OK) | Every state on screen; unslop check; keyboard only; the no-leak test (section 8) |
+| 6 | `gemini` adapter, live, first recordings | The owner saves the key and presses Test connection. Recordings replay in the unit tests; cache reads seen; pauses measured |
+| 7 | `openai` adapter, live, recordings, once the owner has a key | The same |
+| 8 | Anthropic live, recordings | On hold until the owner has a key |
+| 9 | `openai_compat` adapter, live, recordings | On hold until the owner has a key for OpenRouter or Groq |
 | 10 | Usage table and its display | Totals equal the sums in the recordings |
 | 11 | Milestone 1 self-test and Milestone 2 automation suite again, measurements, report | Numbers in the report, failures included |
 
@@ -170,6 +174,6 @@ Not part of this milestone but needed before the next: a reliable, permitted way
 - **D-037:** EsyPilot keeps the conversation itself and always asks providers not to store it.
 - **D-038:** tools are handed over only after the whole reply has ended properly.
 - **D-039:** `reqwest` with `rustls` and `ring`, the 11 libraries in section 3, all already on this PC.
-- **D-040:** an adapter without a key to test it is not built, is not offered in the app, and is listed as **open** in the report, not as passed. Anthropic comes first; the others follow in the order of section 7.
+- **D-040:** an adapter without a key to test it is not built, is not offered in the app, and is listed as **open** in the report, not as passed. Gemini comes first, then OpenAI, in the order of section 7.
 - **D-041:** "no key in any webview message" means once in, never out. Recommended over the Windows dialog because the screen can explain each step.
 - **Owner's answers to section 2**, above all which providers there will be keys for.

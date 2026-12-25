@@ -239,6 +239,8 @@ Choice: 11 libraries new to the project, all already in the offline cache (corre
 
 Choice: an adapter is built only when there is a key to test it with. Others are not offered in the app and are listed as open, not passed. Order: Anthropic, OpenAI, Gemini, compatible services.
 
+Owner, later the same day: they have a Gemini key with prepaid credits and will get an OpenAI key, to switch to when the Gemini credits run out. So the order is Gemini, then OpenAI. Anthropic, OpenRouter and Groq get no more work or tests until the owner says they have a key; the Anthropic adapter from step 4 stays in the code, unproven and not offered in the app. EsyPilot never switches provider by itself: when credits run out it says so, and the person chooses.
+
 ## D-041 A key goes in once and never comes out (owner, 25 Dec 2026)
 
-Choice: the key is pasted into the main window, crosses to Rust in one command and is stored in Credential Manager; only its last four characters come back. Alternative: Windows' credential dialog (the key never touches our window, but it cannot explain the steps).
+Choice: the key is pasted into the main window, crosses to Rust in one command and is stored in Credential Manager; nothing of it comes back. (The plan first showed its last four characters; the owner then asked that keys never appear in the logs or the UI, so the window learns only that a key is saved, and since when.) Alternative: Windows' credential dialog (the key never touches our window, but it cannot explain the steps).

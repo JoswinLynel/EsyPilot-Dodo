@@ -61,7 +61,7 @@ Realtime audio is listed in the brief; it is not used in the first release, beca
 1. The person picks a provider (and a base URL for OpenAI-compatible endpoints).
 2. They paste a key into a field in the `main` window. It goes to Rust once, through one command.
 3. Rust validates it with the model list call, then stores it with `CredWriteW` under `EsyPilot/<provider>/<id>` in Windows Credential Manager.
-4. The webview gets back only "key saved" and the last four characters, for recognition.
+4. The webview gets back only that a key is saved, and since when. No part of the key is shown (owner, 25 December 2026).
 5. Models are listed; the person picks one; Rust probes it; capabilities are shown.
 
 Keys are never written to SQLite, settings files, logs or local storage, and request logging redacts authorization headers.
