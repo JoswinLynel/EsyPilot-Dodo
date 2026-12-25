@@ -6,16 +6,18 @@ An EsyAI product. Separate from EsyType.
 
 ## Status
 
-**Milestone 1 (desktop foundation): approved on 20 December 2026.** Two manual checks remain open (see the report). The app opens, Dodo sits on the desktop, the agent cursor moves and settings are saved, but EsyPilot cannot do tasks yet: there is no AI provider and no Windows automation until later milestones.
+**Milestone 2 (Windows automation foundation): approved on 25 December 2026**, with the Outlook spike (step 10) still to do and other items open (see the report). The engine that reads and operates Windows apps is built and tested, but EsyPilot cannot do tasks yet: there is no AI provider until Milestone 3.
 
 | Milestone | State |
 |---|---|
 | 0 Discovery and architecture | Approved |
 | 1 Desktop foundation | Approved; manual checks for Esc twice and the shortcut open |
-| 2 to 9 | Not started |
+| 2 Windows automation foundation | Approved; Outlook spike and other items open |
+| 3 to 9 | Not started |
 
 ## Read this first
 
+- [Milestone 2 report](docs/milestones/m2-report.md): the automation engine, its reviews and test results, and what is still open.
 - [Milestone 1 report](docs/milestones/m1-report.md): what was built, the test results and measurements, and what is still open.
 - [Milestone 0 report](docs/milestones/m0-report.md): what was inspected, what was found, and the decisions that need the owner.
 - [Product requirements](docs/product/requirements.md)

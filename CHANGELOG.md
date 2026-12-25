@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Milestone 2: Windows automation foundation (in progress)
+### Milestone 2: Windows automation foundation (approved 25 December 2026; step 10, Outlook, still to do)
 
 - Plan approved with D-030 to D-032 ([m2-plan.md](docs/milestones/m2-plan.md)).
 - Step 1: the Windows features for UI Automation, Shell and OCR; the fixture window the automation tests drive (`scripts/fixture/fixture.ps1`); `esypilot.exe --automation-test <out.json>`, also run by `scripts/measure.ps1 -Mode automation-test`.
@@ -19,6 +19,8 @@
 - Review fix: typing sends each character straight to the focused field instead of through Windows' shared input queue, so nothing can reach a window that comes forward; it stops when the target leaves the front, the focus moves or the person acts. Chords and clicks are checked by the hook as Windows delivers them. New regression checks `keys_no_leak_when_window_changes` and `keys_no_leak_when_focus_moves`, and the manual `esypilot.exe --interrupt-test <out.json>`.
 - Second review fix (D-033): any key or mouse event that does not carry EsyPilot's own tag stops typing, key presses and clicks, whether Windows marks it as hardware or injected. A heartbeat every 100 ms proves both hooks still answer, and the hooks are reinstalled first in the chain before each operation, or nothing is typed. The stop is checked through pauses. Test modes refuse to run without their own `ESYPILOT_DATA_DIR`. New checks `keys_stop_on_other_input_key`, `keys_stop_on_other_input_click`, `watch_lost_stops_typing`, `watch_missing_refuses_typing` and `tests_refuse_the_persons_data_folder`, with a `--send-input` helper. The manual test is rebuilt with calibration steps, a mouse-move test and up to three attempts, started by `scripts/interrupt-test.ps1`.
 - Third review fix (D-034): Raw Input watches every keyboard and mouse in the background beside the hooks; any event from a real device stops typing, key presses and clicks. The heartbeat and the start check now need Raw Input too, and hardware Esc presses reach Esc twice through it. Runs record what the hooks and Raw Input saw separately, and which program was in front. New checks `watch_raw_lost_stops_typing`, `watch_raw_missing_refuses_typing` and `watch_raw_input_registered`.
+- Input diagnostic and mouse check (fourth to sixth reviews): the manual test records what every watcher and Windows itself saw, and `scripts/mouse-check.ps1` compares the mouse hook with Windows. EsyPilot looks for no other program by name.
+- Untagged pointer events that reach Raw Input without a device, as a touchpad's do, now stop automation too, so another program's mouse hook cannot hide the person's movement. New checks `mouse_hook_lost_unnamed_moves_stop_typing` and `mouse_moves_swallowed_by_another_hook_stop_typing`.
 
 ### Milestone 1: desktop foundation (20 December 2026)
 

@@ -1,6 +1,6 @@
 # Milestone 2 report: Windows automation foundation
 
-Date: 20 December 2026. Branch `milestone-2`; main stays at Milestone 1. Scope from the [plan](m2-plan.md): the engine that finds windows and apps, reads them through UI Automation, operates controls and checks the result, with keyboard, mouse and OCR fallbacks, a risk gate and grants. **EsyPilot still cannot do tasks**: there is no AI (Milestone 3) and nothing a person can ask for (D-030). Every result below comes from the real engine against real windows, never from mocks. **Step 10 (new Outlook) has not been done**: it waits for the owner's account details, test mailbox and a supervised session, so the exit criteria about Outlook are open.
+Date: 20 December 2026, revised until 25 December. **Approved by the owner on 25 December 2026, with step 10 (Outlook) still to do** and the open items in section 6. Branch `milestone-2`, not yet merged; main stays at Milestone 1. Scope from the [plan](m2-plan.md): the engine that finds windows and apps, reads them through UI Automation, operates controls and checks the result, with keyboard, mouse and OCR fallbacks, a risk gate and grants. **EsyPilot still cannot do tasks**: there is no AI (Milestone 3) and nothing a person can ask for (D-030). Every result below comes from the real engine against real windows, never from mocks. **Step 10 (new Outlook) has not been done**: it waits for the owner's account details, test mailbox and a supervised session, so the exit criteria about Outlook are open.
 
 ## Exit criteria
 
@@ -564,7 +564,7 @@ The owner approved plan item 3 ("OK for the tests to open their own Excel instan
 
 ## 7. Decisions
 
-D-030, D-031 and D-032 were accepted with the plan. D-033 (only EsyPilot's own input is exempt; the input watch is proved by a heartbeat) and D-034 (Raw Input beside the hooks) come from the second and third review fixes and need the owner's acceptance.
+D-030, D-031 and D-032 were accepted with the plan. D-033 (only EsyPilot's own input is exempt; the input watch is proved by a heartbeat) and D-034 (Raw Input beside the hooks) come from the second and third review fixes; the owner accepted them with Milestone 2 on 25 December 2026.
 
 ## Appendix: test inventory
 

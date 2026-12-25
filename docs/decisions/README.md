@@ -36,8 +36,8 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-030 | Milestone 2's engine is reachable only from the self-test and the developer inspector | Accepted (owner, 20 Dec) |
 | D-031 | The inspector hides content text by default; real-app snapshots stay out of the repository | Accepted (owner, 20 Dec) |
 | D-032 | File tools find and open only, until folder grants have screens | Accepted (owner, 20 Dec) |
-| D-033 | Any input that is not EsyPilot's own stops automation; a heartbeat proves the hooks | Proposed (second review fix, 20 Dec); the owner's manual test still fails |
-| D-034 | Raw Input watches the person's devices beside the hooks; Esc twice uses it | Proposed (third review fix, 20 Dec) |
+| D-033 | Any input that is not EsyPilot's own stops automation; a heartbeat proves the hooks | Accepted (owner, with Milestone 2, 25 Dec) |
+| D-034 | Raw Input watches the person's devices beside the hooks; Esc twice uses it | Accepted (owner, with Milestone 2, 25 Dec) |
 
 ## D-001 One Rust core process; windows are views
 
