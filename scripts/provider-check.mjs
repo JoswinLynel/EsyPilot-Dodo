@@ -161,7 +161,7 @@ try {
   await press("Enter");
   check("an accepted key is saved", await until("Key saved. Test it once to finish"));
   check("focus is on Test connection", (await at()) === "ai-test", await at());
-  check("Helium is chosen, and models for pictures are left out", await w.js("(() => { const s = document.getElementById('ai-model'); return s.value === 'gemini-helium' && s.options[0].text === 'Gemini Helium (recommended)' && s.options.length === 4; })()"));
+  check("3.8 Flash is chosen, and models for pictures are left out", await w.js("(() => { const s = document.getElementById('ai-model'); return s.value === 'gemini-3.8-flash' && s.options[0].text === 'Gemini 3.8 Flash (recommended)' && s.options.length === 4; })()"));
   check("sidebar: finish", await until("Finish AI setup", 100));
   await picture("model");
 
@@ -248,7 +248,8 @@ try {
   await press("Enter");
   check("Cancel keeps the key", await until("In use. Key saved ") && (await at()) === "ai-remove", await at());
   // The recording mode, with the invented key that is saved at this point.
-  const record = (model, folder) => new Promise((r) => execFile(exe, ["--record-provider", "gemini", model, join(out, folder)], { env: { ...process.env, ESYPILOT_DATA_DIR: data, ESYPILOT_TEST_PROVIDER: `http://127.0.0.1:${server.address().port}` } }, (e, said) => r({ code: e?.code ?? 0, said })));
+  const command = (...args) => new Promise((r) => execFile(exe, args, { env: { ...process.env, ESYPILOT_DATA_DIR: data, ESYPILOT_TEST_PROVIDER: `http://127.0.0.1:${server.address().port}` } }, (e, said) => r({ code: e?.code ?? 0, said })));
+  const record = (model, folder) => command("--record-provider", "gemini", model, join(out, folder));
   let before = seen.length;
   const wrong = await record("gemini-none", "recorded-none");
   check("recording: an unknown model costs nothing", wrong.code === 1 && wrong.said.includes("gemini-helium") && seen.length === before + 1 && !readdirSync(join(out, "recorded-none")).length, wrong.said.trim());
@@ -256,6 +257,13 @@ try {
   const rec = await record("gemini-helium", "recorded"), saved = readdirSync(join(out, "recorded"));
   check("recording: eleven requests, twelve files, no key", rec.code === 0 && seen.length === before + 12 && saved.length === 12 && rec.said.includes("own files: not found") && !forms.some((f) => rec.said.includes(f) || saved.some((n) => readFileSync(join(out, "recorded", n)).includes(f))), rec.said.trim().split("\n").slice(-2).join(" "));
   check("recording: only the refused key is another one", seen.slice(before).filter((s) => s.key !== OTHER).length === 1);
+  for (const [m, words, requests, code] of [["ok", "4 of 4 models work", 9, 0], ["notool", "0 of 4 models work", 5, 1], ["nocredit", "0 of 4 models work", 2, 1]]) {
+    mode = m;
+    before = seen.length;
+    const r = await command("--check-models", "gemini");
+    check(`every model checked: ${m}`, r.code === code && r.said.includes(words) && seen.length === before + requests && !forms.some((f) => r.said.includes(f)), `${seen.length - before} requests`);
+  }
+  mode = "ok";
   // Windows still holds it here, so this is what the search below must not find elsewhere.
   const kept = execFileSync("cmdkey", ["/list"], { encoding: "latin1" }).includes("EsyPilot-Test/");
   await press("Enter");

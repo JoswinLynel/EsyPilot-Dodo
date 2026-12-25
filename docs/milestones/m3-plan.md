@@ -67,7 +67,7 @@ Considered and not chosen: Windows' built-in WinHTTP (no new libraries, but much
 Smaller changes:
 - OpenAI and Gemini **store conversations by default** (Gemini for 55 days on the paid tier). EsyPilot always sends `store: false` (D-037).
 - Newer Claude models refuse a forced tool call, so the probe asks for the tool in words.
-- Recommended models, as a starting suggestion until Milestone 4 measures real tasks: Claude Sonnet 5.6, GPT-6.2 Sol, Gemini Helium. The person's choice always wins. The plan first named Gemini 3.8 Flash; on 25 December 2026 Google's documentation lists that as the previous generation and Helium as its replacement.
+- Recommended models, as a starting suggestion until Milestone 4 measures real tasks: Claude Sonnet 5.6, GPT-6.2 Sol, Gemini 3.8 Flash. The person's choice always wins. Gemini 3.8 Flash is the owner's choice (25 December 2026), to keep costs low, although Google lists it as the previous generation. Its price ($0.75 in, $3.75 out per million tokens) doubles on 1 January 2027 to Helium's $1.50 and $7.50; Gemini 3.5 Flash-Lite costs $0.30 and $2.50. Every model EsyPilot lists must work with it: `esypilot --check-models gemini` runs the connection test on each, two short requests per model.
 
 After approval, step 1 corrects the gateway document.
 
@@ -128,7 +128,7 @@ Facts it rests on, from Google's documentation (25 December 2026):
 - A new key can be refused for about a minute. Older keys without a restriction to the Gemini API are rejected.
 - Seen from the real service, with an invented key: a wrong key gives status 400 with the reason `API_KEY_INVALID`, not 401, and streamed requests wrap the error in a list. The adapter knows both.
 
-**Checked** with `node scripts/provider-check.mjs <EsyPilot.exe> <empty folder>`: it drives the real app by keyboard through every state against a stand-in for Google on this PC, takes a picture of each, and does the no-leak search of section 8 with invented keys. It proves EsyPilot's side only. The stand-in is accepted only from a run with its own data folder, and only on this PC. Result on the release build, 25 December 2026: 53 of 53 with 47 unit tests passing; with the recording command added, 56 of 56 and 48. The Milestone 1 self-test, three runs: everything passes except "Esc twice", skipped each time because another window came forward during its 960 ms pause (known, see the Milestone 2 report; its quick half worked).
+**Checked** with `node scripts/provider-check.mjs <EsyPilot.exe> <empty folder>`: it drives the real app by keyboard through every state against a stand-in for Google on this PC, takes a picture of each, and does the no-leak search of section 8 with invented keys. It proves EsyPilot's side only. The stand-in is accepted only from a run with its own data folder, and only on this PC. Result on the release build, 25 December 2026: 53 of 53 with 47 unit tests passing; with the recording command and the check of every model added, 59 of 59 and 48. The Milestone 1 self-test, three runs: everything passes except "Esc twice", skipped each time because another window came forward during its 960 ms pause (known, see the Milestone 2 report; its quick half worked).
 
 ## 7. Order of work
 

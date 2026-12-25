@@ -92,7 +92,7 @@ A wait the provider names is kept, up to 30 seconds; for a longer one the person
 
 ## 8. Defaults and recommendations
 
-The model list comes from the provider. EsyPilot marks a recommended model per provider for speed with reliable tool calling; for Anthropic that is Claude Sonnet 5.6 at the time of writing, for OpenAI GPT-6.2 Sol, for Gemini Helium. The person's choice always wins.
+The model list comes from the provider. EsyPilot marks a recommended model per provider for speed with reliable tool calling; for Anthropic that is Claude Sonnet 5.6 at the time of writing, for OpenAI GPT-6.2 Sol, for Gemini 3.8 Flash (the owner's choice, for its cost). The person's choice always wins.
 
 ## 9. Privacy
 

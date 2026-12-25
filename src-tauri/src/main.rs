@@ -446,8 +446,11 @@ fn main() {
         std::process::exit(automation::inspect::run(&args[i + 1..])); // the developer inspector (D-030); starts nothing else
     }
     if let Some(i) = args.iter().position(|a| a == "--record-provider") {
-        // The one developer mode that uses the person's key. It writes only to the folder it is given.
+        // Uses the person's key. It writes only to the folder it is given.
         std::process::exit(gateway::record::run(&args[i + 1..], &provider::address(), &[data_dir(), browser_dir()]));
+    }
+    if let Some(i) = args.iter().position(|a| a == "--check-models") {
+        std::process::exit(gateway::record::run_models(&args[i + 1..], &provider::address())); // uses the key too; writes nothing
     }
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);

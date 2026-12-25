@@ -2,9 +2,12 @@
 //! section 7). The person starts it: it uses their saved key and costs them 11 short requests with invented content. It
 //! saves reply bodies and timings, never headers or our requests, and nothing at all if the key is in any of them. Then
 //! it searches EsyPilot's own files for the key and prints only whether it was found.
+//!
+//! `esypilot --check-models gemini`: the connection test on every model the account lists, one line each. Two short
+//! requests per model.
 use super::http::Tap;
 use super::keys::{self, Secret};
-use super::{gemini, Conversation, Provider, Reply, Service, Tool, ToolResult};
+use super::{check, gemini, Conversation, Kind, Model, Provider, Reply, Service, Tool, ToolResult};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -23,13 +26,63 @@ pub struct Recording {
 }
 
 pub fn run(args: &[String], address: &str, places: &[PathBuf]) -> i32 {
-    match go(args, address, places) {
+    end(go(args, address, places))
+}
+
+pub fn run_models(args: &[String], address: &str) -> i32 {
+    end(go_models(args, address))
+}
+
+fn end(r: Result<(), String>) -> i32 {
+    match r {
         Ok(()) => 0,
         Err(e) => {
             println!("{e}"); // a release build has no console: started with "| Out-Host", this is all PowerShell shows
             1
         }
     }
+}
+
+fn load(address: &str) -> Result<Secret, String> {
+    keys::load(Service::Gemini.id(), address).map_err(|e| format!("Windows could not read the key ({}).", e.code()))?.ok_or("No Gemini key is saved in EsyPilot.".into())
+}
+
+/// With the account's models, which cost nothing to ask for.
+fn connect(address: &str) -> Result<(Provider, Vec<Model>), String> {
+    let p = Provider::new(Service::Gemini, address, load(address)?).map_err(|e| e.to_string())?;
+    let (_keep, stop) = watch::channel(false);
+    let models = tauri::async_runtime::block_on(p.models(stop)).map_err(|e| e.to_string())?;
+    Ok((p, models))
+}
+
+fn go_models(args: &[String], address: &str) -> Result<(), String> {
+    if args != [Service::Gemini.id()] {
+        return Err("Usage: esypilot --check-models gemini".into());
+    }
+    let (p, models) = connect(address)?;
+    let (_keep, stop) = watch::channel(false);
+    let word = format!("fern-{}", std::process::id());
+    let mut works = 0;
+    for m in &models {
+        let (mut tool, mut sent, mut received) = (false, 0, 0);
+        let used = |u: super::Usage| {
+            sent += u.input;
+            received += u.output;
+        };
+        let r = tauri::async_runtime::block_on(check::probe(&p, &m.id, &word, |s| tool |= s == check::Step::UsesTool, used, stop.clone()));
+        let says = match &r {
+            Ok(()) if tool => "works".into(),
+            Ok(()) => "answers, but did not use the tool".into(),
+            Err(e) => format!("FAILED: {e} ({})", e.detail),
+        };
+        works += usize::from(tool);
+        println!("{}: {says}, {sent} tokens sent, {received} received", m.id);
+        if r.is_err_and(|e| matches!(e.kind, Kind::Key | Kind::NoCredit)) {
+            break; // the same for every model
+        }
+    }
+    println!("{works} of {} models work with EsyPilot", models.len());
+    if works == models.len() { Ok(()) } else { Err("Not every model passed.".into()) }
 }
 
 fn go(args: &[String], address: &str, places: &[PathBuf]) -> Result<(), String> {
@@ -42,11 +95,8 @@ fn go(args: &[String], address: &str, places: &[PathBuf]) -> Result<(), String> 
     if std::fs::read_dir(dir).map_err(|e| e.to_string())?.next().is_some() {
         return Err("The folder is not empty.".into());
     }
-    let load = || keys::load(service, address).map_err(|e| format!("Windows could not read the key ({}).", e.code()))?.ok_or("No Gemini key is saved in EsyPilot.".to_string());
-    let key = load()?;
-    let p = Provider::new(Service::Gemini, address, load()?).map_err(|e| e.to_string())?;
-    let (_keep, stop) = watch::channel(false);
-    let models = tauri::async_runtime::block_on(p.models(stop)).map_err(|e| e.to_string())?;
+    let key = load(address)?;
+    let (p, models) = connect(address)?;
     if !models.iter().any(|m| m.id == *model) {
         return Err(format!("Your account does not list {model}. It lists: {}", models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")));
     }
