@@ -244,7 +244,7 @@ The owner's run with the Raw Input fix (20 December, 22:23–22:48) failed all t
 ### Checked automatically before the owner runs it
 
 - `diagnostic_witnesses_see_input` (passes): a separate program sends Shift and a click to the test window, and every watcher and witness sees both.
-- `diagnostic_reads_devices_and_settings` (passes): 7 devices (2 keyboards, 1 mouse; the touchpad is listed as another input device), Raw Input delivered for both kinds, touchpad set to medium sensitivity.
+- `diagnostic_reads_devices_and_settings` (passes): 7 devices (2 keyboards, 1 mouse, which is the touchpad's mouse part: corrected in the sixth review), Raw Input delivered for both kinds, touchpad set to medium sensitivity.
 - `hook_order_check` (recorded, no pass or fail): with another program's hook swallowing them, a marked key was hidden from Raw Input (0 of 3) as well as from EsyPilot's hook. Marked pointer moves still reached Raw Input (6 of 6). Without that hook, every watcher saw all of them.
 
 ### What this already shows
@@ -267,7 +267,7 @@ The owner ran the diagnostic three times, with the build from the fourth review 
 | 2 | `manual-interrupt-20261221-203618` (20:36–20:48) | quit by the owner | passed (attempt 2 of 2) | passed (attempt 3 of 3) | passed (attempt 1) |
 | 3 | `manual-interrupt-20261221-205138` (20:51–20:54) | running (12 processes) | passed (attempt 1) | passed (attempt 1) | passed (attempt 1) |
 
-EsyType was running in all three. The external-mouse stage was done in run 1 and skipped (Cancel) in runs 2 and 3.
+EsyType was running in all three. The external-mouse stage was answered in run 1 and skipped (Cancel) in runs 2 and 3. No external mouse was connected in any run (sixth review).
 
 ### Run 1: the input did not reach Windows
 
@@ -294,57 +294,60 @@ EsyType was running in all three. The external-mouse stage was done in run 1 and
 
 - **Wispr Flow is not the cause.** It was suspected after run 2, the only run with it closed. Run 3, with it running again, passed every test on the first attempt.
 - **D-034's keyboard half works where the hook cannot.** In run 3's calibration 1, an EsyPilot box was in front (the D-027 condition). The keyboard hook missed the person's Shift; Raw Input caught it, from the keyboard device, and so did Windows' key state.
-- **The person's pointer reaches Raw Input without a device.** In every run, the person's moves and clicks arrived in Raw Input with no device named, so Raw Input counts them as another program's input. The mouse hook still sees them as hardware input, and every untagged event stops automation (D-033), so they stopped typing in every attempt where they reached Windows. Which device was used, touchpad or the external mouse, was not recorded.
+- **The person's pointer reaches Raw Input without a device.** In every run, the person's moves and clicks arrived in Raw Input with no device named, so Raw Input counts them as another program's input. The mouse hook still sees them as hardware input, and every untagged event stops automation (D-033), so they stopped typing in every attempt where they reached Windows. It was the touchpad (sixth review).
 - **The hook-order check gave the same answer in all three runs**: another program's keyboard hook that swallows a key hides it from Raw Input too. In these runs no running program did so.
 
 ### Small fix
 
 The pass line read "passed on attempt of 3 attempts", without the attempt's number. It now reads "passed on attempt 3 of 3". Only the wording changed.
 
-## Sixth review: mouse input reliability (21 December 2026)
+## Sixth review: mouse input reliability (21–25 December 2026)
 
 The owner asked five questions about the mouse before deciding on D-033, D-034 and Milestone 2, and asked for the actual Windows behaviour first, with no new detection mechanism. Nothing below changes when automation stops. The tests and their success criteria are unchanged. Evidence comes from three sources:
 
 - the owner's three diagnostic runs (fifth review), compared event by event;
-- three new automatic checks and one new diagnostic in the automation test (runs `m2-mouse-1` and `m2-mouse-3`, with the same answers in both);
-- a new manual mouse check, `scripts\mouse-check.ps1`, which the owner has not run yet.
+- three new automatic checks and one new diagnostic in the automation test (runs `m2-mouse-1`, `m2-mouse-3` and `m2-mouse-4`, with the same answers in all three);
+- a new manual mouse check, `scripts\mouse-check.ps1`, run by the owner on 25 December (`mouse-check-20261225-014914`).
 
 ### 1. Why Windows gives no device for the pointer
 
-- **Observed.** All 1,927 Raw Input mouse events from the person in runs 1–3 had no device handle (`hDevice` 0). All 30 key events from the person in runs 2 and 3 had the keyboard's handle; run 1 had no key events.
-- **Documented.** Microsoft's `RAWINPUTHEADER` reference says `hDevice` "can be zero if an input is received from a precision touchpad". On this PC the touchpad (`HID#XMCCA001`) is not listed as a mouse. Windows lists it as another input device, turns its touches into pointer movement itself, and delivers that movement with no device. The external Trust mouse is listed as a mouse (`0x1004a`), so by the same documentation its events should carry that handle.
-- **Not established.** Which device the owner used in runs 1–3 was not recorded. The external-mouse stage saw no input from the person in run 1 and was skipped in runs 2 and 3. (The test window did note 96 moves and 97 key releases in that stage. They are EsyPilot's own heartbeat: one about every 104 ms, only in stages with that half of the heartbeat on, with the pointer never moving.) So "the touchpad, as documented" is the likely explanation but not yet shown. The manual mouse check settles it: two rounds with the touchpad only and two with the external mouse only, recording which device Raw Input names for each event. If the external mouse also arrives with no device, no documentation found here explains it, and it is reported as such.
+- **Observed.** Every Raw Input mouse event from the person had no device handle (`hDevice` 0): 1,927 in runs 1–3 and 3,532 in the mouse check. Their key events had the keyboard's handle.
+- **Why: the input came from the built-in touchpad.** Microsoft's `RAWINPUTHEADER` reference says `hDevice` "can be zero if an input is received from a precision touchpad". Windows turns the touches into pointer movement itself and delivers that with no device.
+- **Correction: there is no external mouse in any of these results.** Earlier versions of this report called `HID#GXT7863` an external Trust mouse and `HID#XMCCA001` the touchpad. Both were wrong. Windows' device records show that `GXT7863` is the laptop's own touchpad: vendor 27C6, wired inside the laptop (I2C), with one "HID-compliant mouse" part (`0x1004a`) and one "HID-compliant touch pad" part. `XMCCA001` is the laptop's radio (flight mode) control. The touchpad is the only mouse-class device Windows has any record of on this PC, connected or not, and the only one listed during all four manual runs.
+- **So the mouse check's two "external mouse" rounds are touchpad input too.** They match the touchpad rounds: no device, and one event about every 7 ms. All four rounds count as touchpad rounds.
+- **Not tested: a real external mouse.** By the same documentation its events should carry a device. Raw Input would then stop automation by itself, without the hook. That needs a USB or Bluetooth mouse to confirm.
 
 ### 2. Are the person's pointer events distinguishable from EsyPilot's?
 
 - **Yes, by EsyPilot's tag, in both watchers.** New check `mouse_own_events_distinguishable` (passes): EsyPilot sends pointer moves carrying its tag, its heartbeat value, and nothing. Both the mouse hook and Raw Input record the value unchanged, and Raw Input classes them as EsyPilot's own, heartbeat, and another program's.
-- **The person's events carry no tag.** In the hook, Windows also marks them as not sent by a program; EsyPilot's own are marked as sent. The manual mouse check records the extra information on the person's events, to confirm it is 0 and never one of EsyPilot's values.
+- **The person's events carry no tag.** In the hook, Windows also marks them as not sent by a program; EsyPilot's own are marked as sent. Confirmed on the person's own input in the mouse check: extra information 0 on all 3,538 hook events and all 3,532 Raw Input events, and none marked as sent by a program.
 - **Limits.**
   - In Raw Input, the person's touchpad events and another program's untagged events look the same: no device, no tag. Only the hook tells them apart, by Windows' "sent by a program" mark.
   - The tag is a fixed number, not a secret. A program that sent input with the same number would be taken for EsyPilot. This was already true under D-033.
 
 ### 3. Does the mouse hook see physical clicks and movement every time?
 
-From runs 1–3, comparing the mouse hook with Windows' own button state and pointer position, which are checked every 10–16 ms:
+Yes, in every recording, for the touchpad. The mouse hook is compared with Windows' own button state and pointer position, which are checked every 10–16 ms:
 
-| | Seen by Windows | Mouse hook saw it | Missed |
-|---|---|---|---|
-| Button presses (Windows' button state) | 27 | 27, each within 30 ms before | 0 |
-| Presses the test window received | 21 | 21 | 0 |
-| Pointer position changes | 1,296 | 1,295, each within 40 ms before | 1 |
+| | Runs 1–3: seen / missed by the hook | Mouse check: seen / missed by the hook |
+|---|---|---|
+| Button presses (Windows' button state) | 27 / 0 | 40 / 0 |
+| Presses the test window received | 21 / 0 | 40 / 0 |
+| Pointer position changes | 1,296 / 0 (see below) | 2,342 / 0 |
 
-- **The one miss.** It came in run 1's calibration 2, at 4,709.8 ms. The pointer moved, but the hook had no move for the 1,050 ms around it, and Raw Input's first move came 6 ms after it. This is unexplained. It happened with nothing being typed.
-- **Raw Input moves with no hook move within 20 ms.** There were 13: 5, 4 and 4 across the three runs. Each came 20–65 ms after the last hook move of a movement, at its end. Moves with no movement (zero deltas) would produce no hook event and could explain this, but the movement was not recorded then. The manual mouse check now records it.
+- **Run 1's one apparent miss is explained.** This report first counted one pointer change in run 1 as missed. The hook did see that move, 46.7 ms before the change showed; the comparison only looked back 40 ms.
+- **The Raw Input moves with no hook move within 20 ms are explained.** There were 13 in runs 1–3 and 5 in the mouse check. In all 18, the hook had seen a move 20–70 ms earlier that Raw Input had not yet reported. They are the same moves, delivered late to Raw Input at the end of a movement. The first idea, reports with no movement in them, was wrong: all 5 recorded movements were real.
+- **Raw Input is therefore sometimes later than the hook.** Pairing the moves in order, it is usually less than 1 ms behind, and at most 85 ms.
 - **In the tests themselves**, every attempt in which the person's input reached Windows was stopped by the hook. That covers 4 of run 1's attempts and every passing attempt in runs 2 and 3.
-- **Still open.** Which device these figures are for (see question 1). The manual mouse check repeats the comparison twice per device and reports each figure separately.
+- **Limits.** One PC, one touchpad, about 5,500 Raw Input events. In the mouse check the heartbeat ran but nothing was being typed.
 
 ### 4. What happens if the mouse hook goes while Raw Input keeps receiving unnamed events?
 
 New check `watch_mouse_hook_lost_stops_typing` (passes, 3 of 3 trials) removes only the mouse hook while EsyPilot types. EsyPilot is not told, which is how Windows removes a hook that answers too slowly. The test then sends untagged pointer moves, which reach Raw Input with no device, as the person's do. They are sent by software and stand in for the person's.
 
-- **Typing stopped with "could no longer confirm that it sees keyboard and mouse input".** All 3 trials in both runs stopped within the limit of 220 ms, two heartbeats plus 20 ms. The first trial of each run stopped 194 ms and 110 ms after the removal, with 40 and 20 characters typed in between. The field held exactly what was typed.
+- **Typing stopped with "could no longer confirm that it sees keyboard and mouse input".** All 3 trials in each of the three runs stopped within the limit of 220 ms, two heartbeats plus 20 ms. The first trial of each run stopped 194, 110 and 196 ms after the removal, with 40, 20 and 87 characters typed in between. The 87 was on mains power, where typing is faster. The field held exactly what was typed.
 - **Raw Input did not stop it.** In the first run's first trial it received 16 of those untagged moves and counted them as another program's, which never stops typing. The heartbeat stopped it, because the mouse hook no longer answered.
-- **So for the pointer, Raw Input does not stand in for the mouse hook.** If the hook goes, the person's pointer input is not acted on for up to about 200 ms, until the heartbeat notices. This is the same window as losing both hooks (`watch_lost_stops_typing`: 192 and 115 ms, 43 and 27 characters).
+- **So for the pointer, Raw Input does not stand in for the mouse hook.** If the hook goes, the person's pointer input is not acted on for up to about 200 ms, until the heartbeat notices. This is the same window as losing both hooks (`watch_lost_stops_typing`: 192, 115 and 195 ms; 43, 27 and 91 characters).
 - **`watch_mouse_hook_missing_refuses_typing`** (passes): with the mouse hook missing at the start, EsyPilot refuses to type. With the hook back, typing works.
 
 ### 5. Does EsyPilot stop if mouse monitoring becomes unreliable?
@@ -352,26 +355,26 @@ New check `watch_mouse_hook_lost_stops_typing` (passes, 3 of 3 trials) removes o
 | What goes wrong | What EsyPilot does | Evidence |
 |---|---|---|
 | A hook or Raw Input is missing when typing starts | Refuses to type | `watch_missing_refuses_typing`, `watch_raw_missing_refuses_typing`, `watch_mouse_hook_missing_refuses_typing` |
-| A hook or Raw Input stops working during typing | Stops within two heartbeats, 110–194 ms in the recorded trials (limit 220 ms) | `watch_lost_stops_typing`, `watch_raw_lost_stops_typing`, `watch_mouse_hook_lost_stops_typing` |
+| A hook or Raw Input stops working during typing | Stops within two heartbeats, 110–196 ms in the recorded trials (limit 220 ms) | `watch_lost_stops_typing`, `watch_raw_lost_stops_typing`, `watch_mouse_hook_lost_stops_typing` |
 | Another program's mouse hook, called before EsyPilot's, swallows the person's moves but lets the heartbeat through | **Does not stop** | New diagnostic `mouse_swallowed_before_esypilots_hook` |
 
-- **The gap, measured, the same in both runs.** While EsyPilot typed, a helper standing in for another program installed its mouse hook and swallowed 10 marked pointer moves:
+- **The gap, measured, the same in all three runs.** While EsyPilot typed, a helper standing in for another program installed its mouse hook and swallowed 10 marked pointer moves:
   - EsyPilot's mouse hook saw none;
   - Raw Input saw all 10, with no device, and counted them as another program's;
   - the heartbeat was answered throughout;
   - typing ran to the end, 2,000 of 2,000 characters.
-- **No program on this PC was seen doing this.** In runs 1–3 the hook and Raw Input agreed, apart from the few moves in question 3. The keyboard has the same gap, found in the fourth review.
+- **No program on this PC was seen doing this.** In all four manual runs the hook saw everything the other watchers saw (question 3). The keyboard has the same gap, found in the fourth review.
 - **Not decided, and not built**, because each option is a change to when automation stops:
-  - (a) Under D-033's rule that anything not positively EsyPilot's must stop automation, also stop on Raw Input pointer events that carry no tag. The hook already stops for such events when it sees them, so this changes only the case where the hook did not. The risk is a false stop from a Raw Input event that never reaches the hook for a harmless reason, such as the 13 unmatched moves in question 3.
-  - (b) Stop only when Raw Input sees pointer movement the hook did not. This is a new detection mechanism, and has the same risk.
+  - (a) Under D-033's rule that anything not positively EsyPilot's must stop automation, also stop on Raw Input pointer events that carry no tag. The hook already stops for such events when it sees them, so this changes only the case where the hook did not. The recordings show no harmless event that would cause a false stop: every untagged pointer event in them was the person's. Because Raw Input can be late, a stop that depends on it alone could come up to about 85 ms after the movement.
+  - (b) Stop only when Raw Input sees pointer movement the hook did not. This is a new detection mechanism, and it would have to wait out Raw Input's delay before it could tell a hidden move from a late one.
   - (c) Keep the current behaviour and record the gap as a known limit.
 
-  The manual mouse check's movement data is what (a) and (b) need first.
+  Recommended: (a). It closes the measured gap with a rule D-033 already has, and adds no new watcher. The gap concerns the touchpad; an external mouse's events should already stop automation through Raw Input, once that is confirmed.
 
 ### Other changes in this round
 
 - **Wispr Flow independence.** EsyPilot does not depend on Wispr Flow and never looks for it. The diagnostic's list of input programs it looked for by name (Wispr Flow, EsyType and others) is removed, with its entry in the manual test and in `diagnostic.json`. Nothing in EsyPilot names, detects or starts any other program to watch input: the hooks, Raw Input and the heartbeat are Windows' own. Wispr Flow appears in this report only as a condition of the earlier diagnostic runs; a run with it running and a run with it closed both passed. EsyPilot was not tested with it uninstalled; nothing in its code depends on it.
-- **Recording.** The timelines now also keep each event's extra information, and for Raw Input pointer moves, the movement Windows reports. The manual mouse check alone also keeps EsyPilot's own tagged events and heartbeats, so they can be told apart in its file.
+- **Recording.** The timelines now also keep each event's extra information, and for Raw Input pointer moves, the movement Windows reports. Only `mouse_own_events_distinguishable` also keeps EsyPilot's own tagged events and heartbeats.
 - **A test switch** removes the mouse hook alone, without telling the rest of EsyPilot, for the checks in question 4. It is used only by the automation test.
 
 ### Automation test runs in this round
@@ -381,10 +384,11 @@ New check `watch_mouse_hook_lost_stops_typing` (passes, 3 of 3 trials) removes o
 | `m2-mouse-1` (21 Dec) | 64 passed, 1 FAILED: `snapshot_time`, median 310 ms against a target under 300 |
 | `m2-mouse-2` (21 Dec) | Not valid: the PC went to sleep during the run, and it never finished |
 | `m2-mouse-3` (22 Dec) | 63 passed, 2 FAILED: `snapshot_time`, median 330 ms, and `apps_focus_window` |
+| `m2-mouse-4` (25 Dec, mains power) | 64 passed, 1 FAILED: `apps_focus_window`. `snapshot_time` passed, median 86 ms |
 
-- **No complete run in this round passed every check.** All the input, stopping and mouse checks passed in both complete runs.
-- **`snapshot_time`** measured about 95–110 ms in earlier runs. To see whether this round's change slowed it, the previous commit (fb55e66) and this build were timed in turn on 22 December: previous 228 and 189 ms, this build 166 and 129 ms. So the change is not the cause. The PC was on battery with its processor at about 1.0 of 3.2 GHz, which is the likely reason but was not tested on mains power. The target is unchanged.
-- **`apps_focus_window`** is the intermittent failure already in the open items: Windows did not let the test bring its second window to the front.
+- **No complete run in this round passed every check.** All the input, stopping and mouse checks passed in all three complete runs.
+- **`snapshot_time`** measured about 95–110 ms in earlier runs. To see whether this round's change slowed it, the previous commit (fb55e66) and this build were timed in turn on 22 December: previous 228 and 189 ms, this build 166 and 129 ms. So the change is not the cause. The PC was on battery with its processor at about 1.0 of 3.2 GHz, and on mains power on 25 December the same build measured 86 ms. So running on battery is what made it slow. The target is unchanged: on battery the check can still fail.
+- **`apps_focus_window`** is the intermittent failure already in the open items: Windows did not always let the test bring its windows to the front. It failed in two of the three complete runs.
 
 ### The manual mouse check
 
@@ -502,10 +506,9 @@ The owner approved plan item 3 ("OK for the tests to open their own Excel instan
 
 - Step 10: the Outlook spike, then its report (go, go with Graph, or rethink).
 - The manual interruption test passed in runs 2 and 3 (21 December). Run 1's lost input is unexplained: it never reached Windows, and whether it was given as asked could not be checked (fifth review).
-- Raw Input classes the person's pointer events (no device, in all three runs) as another program's, so for the pointer only the hooks stop automation (fourth and fifth reviews). Whether the external mouse also arrives with no device waits for the owner's manual mouse check (sixth review).
-- `snapshot_time` missed its 300 ms target in both complete runs of the sixth review, with the PC on battery at reduced processor speed; to be repeated on mains power.
+- Raw Input classes the touchpad's events (no device) as another program's, so for the touchpad only the mouse hook stops automation (fourth to sixth reviews). A real external mouse has not been tested: none has been connected to this PC (sixth review).
+- `snapshot_time` misses its 300 ms target when the PC runs on battery at reduced processor speed (310 and 330 ms); on mains power it measured 86 ms (sixth review).
 - Another program's mouse hook placed before EsyPilot's can swallow the person's pointer moves without typing stopping; measured in the sixth review, with three options and none chosen.
-- One pointer move in run 1 reached Windows without the mouse hook seeing it, and 13 Raw Input moves had no hook move (sixth review, question 3); unexplained.
 - A keyboard hook in another program can hide keys from Raw Input on this PC, against D-034's assumption (fourth review). No running program did so in the three runs; what EsyPilot should do if one does is not decided.
 - Milestone 1 manual checks: Esc twice with EsyPilot in front, and Win+Alt+Space against the Start menu (`docs/testing/m1-manual-checks.md`).
 - The approval card and the grant screens arrive with the agent (Milestone 4); until then nothing can approve an R2 action or grant an app.

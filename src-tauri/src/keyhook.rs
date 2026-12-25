@@ -649,7 +649,7 @@ pub mod gate {
     }
 
     static TRACING: AtomicBool = AtomicBool::new(false);
-    /// The timeline also keeps EsyPilot's own tagged events and heartbeats (the mouse check only).
+    /// The timeline also keeps EsyPilot's own tagged events and heartbeats (`mouse_own_events_distinguishable` only).
     static TRACE_ALL: AtomicBool = AtomicBool::new(false);
     static TRACE: Mutex<Vec<Ev>> = Mutex::new(Vec::new());
     const TRACE_MAX: usize = 20_000;
