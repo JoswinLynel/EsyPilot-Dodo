@@ -264,6 +264,9 @@ try {
     check(`every model checked: ${m}`, r.code === code && r.said.includes(words) && seen.length === before + requests && !forms.some((f) => r.said.includes(f)), `${seen.length - before} requests`);
   }
   mode = "ok";
+  before = seen.length;
+  const find = await command("--find-key");
+  check("the app's own search for the key sends nothing", find.code === 0 && find.said.includes("own files: not found") && seen.length === before, find.said.trim().split("\n").at(-1));
   // Windows still holds it here, so this is what the search below must not find elsewhere.
   const kept = execFileSync("cmdkey", ["/list"], { encoding: "latin1" }).includes("EsyPilot-Test/");
   await press("Enter");

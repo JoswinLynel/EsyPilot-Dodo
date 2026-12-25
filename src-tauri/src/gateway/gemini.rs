@@ -38,10 +38,11 @@ fn read_error(v: &Value) -> (Option<Kind>, String) {
 }
 
 /// The list also holds models for pictures, speech, music and live calls, and nothing in it says which can use tools:
-/// the connection test finds out. The names below are those it could never pass, and generations Google has replaced.
+/// the connection test finds out. The names below are those it could never pass, and generations Google has replaced
+/// (Argon is still listed, but was shut down on 15 December 2026).
 fn for_tasks(id: &str) -> bool {
-    const OTHER: [&str; 13] =
-        ["image", "banana", "tts", "live", "audio", "embedding", "robotics", "transcribe", "omni", "decision", "computer-use", "customtools", "latest"];
+    const OTHER: [&str; 14] =
+        ["image", "banana", "tts", "live", "audio", "embedding", "robotics", "transcribe", "omni", "decision", "computer-use", "customtools", "latest", "argon"];
     id.starts_with("gemini-") && !id.starts_with("gemini-1") && !id.starts_with("gemini-2") && !OTHER.iter().any(|o| id.contains(o))
 }
 

@@ -1,0 +1,33 @@
+event: interaction.created
+data: {"interaction":{"object":"interaction","model":"gemini-3.8-flash"},"event_type":"interaction.created"}
+
+event: interaction.status_update
+data: {"status":"in_progress","event_type":"interaction.status_update"}
+
+event: step.start
+data: {"index":0,"step":{"type":"thought"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":0,"delta":{"signature":"aW52ZW50ZWQgYnkgRXN5UGlsb3QsIGludmVudGVkIGJ5IEVzeVBpbG90LCBpbnZlbnRlZCBieSBFc3lQaWxvdCwgaW52ZW50ZWQgYnkgRXN5UGlsb3QsIGludmVudGVkIGJ5IEVzeVBpbG90LCBpbnZlbnRlZCBieSBFc3lQaWxvdCwgaW52ZW50ZWQgYnkgRXN5UGlsb3QsIGludmVudGVkIGJ5IEVzeVBpbG90LCBpbnZlbnRlZCBieSBFc3lQaWxvdCwgaW52ZW50ZWQgYnkgRXN5UGlsb3QsIGludmVudGVkIGJ5IEVzeVBpbG90LCBpbnZlbnRlZCBieSBFc3lQaWxvdCwgaW52ZW50ZWQgYnkgRXN5UGlsb3QsIGludmVudGVkIGJ5IEVzeVBpbG90LCBpbnZlbnRlZCA=","type":"thought_signature"},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":0,"event_type":"step.stop"}
+
+event: step.start
+data: {"index":1,"step":{"type":"model_output"},"event_type":"step.start"}
+
+event: step.delta
+data: {"index":1,"delta":{"text":"Moss is a small, non-vascular flowerless plant that forms dense green mats in damp,","type":"text"},"event_type":"step.delta"}
+
+event: step.delta
+data: {"index":1,"delta":{"text":" shaded habitats.","type":"text"},"event_type":"step.delta"}
+
+event: step.stop
+data: {"index":1,"event_type":"step.stop"}
+
+event: interaction.completed
+data: {"interaction":{"status":"completed","usage":{"total_tokens":132,"total_input_tokens":86,"input_tokens_by_modality":[{"modality":"text","tokens":86}],"total_cached_tokens":0,"total_output_tokens":22,"total_tool_use_tokens":0,"total_thought_tokens":24,"initial_input_tokens":86},"created":"2026-12-25T17:42:22Z","updated":"2026-12-25T17:42:22Z","service_tier":"standard","object":"interaction","model":"gemini-3.8-flash"},"event_type":"interaction.completed"}
+
+event: done
+data: [DONE]
+

@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 pub struct Limits {
     pub connect: Duration,
-    /// Not one byte for this long. Models pause while they reason; step 6 of the plan measures how long.
+    /// Not one byte for this long. Gemini sends nothing at all until it has finished reasoning: 7.6 s for 960 tokens on
+    /// 3.8 Flash (25 December 2026). Too short a limit would cut long reasoning off and pay for it again.
     pub silence: Duration,
 }
 
-pub const LIMITS: Limits = Limits { connect: Duration::from_secs(10), silence: Duration::from_secs(90) };
+pub const LIMITS: Limits = Limits { connect: Duration::from_secs(10), silence: Duration::from_secs(180) };
 
 const MAX_ERROR: usize = 64 * 1024;
 const MAX_JSON: usize = 8 * 1024 * 1024;

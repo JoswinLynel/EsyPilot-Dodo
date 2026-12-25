@@ -452,6 +452,9 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--check-models") {
         std::process::exit(gateway::record::run_models(&args[i + 1..], &provider::address())); // uses the key too; writes nothing
     }
+    if args.iter().any(|a| a == "--find-key") {
+        std::process::exit(gateway::record::run_find(&provider::address(), &[data_dir(), browser_dir()]));
+    }
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     logs::init(dir.join("logs"));

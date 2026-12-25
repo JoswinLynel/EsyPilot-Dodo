@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 const TOOLS: &str = include_str!("samples/anthropic-tools.sse");
 
+#[derive(Clone)]
 enum Act {
     Send(Vec<u8>),
     Wait(u64),
@@ -410,6 +411,7 @@ fn gemini_model_list_leaves_out_what_cannot_do_tasks() {
         m("gemini-live-1", "Live", "bidiGenerateContent"),
         m("gemini-2.5-flash", "Old", "generateContent"),
         m("gemini-flash-latest", "Changes by itself", "generateContent"),
+        m("gemini-4-argon", "Shut down", "generateContent"),
         m("gemma-4-31b-it", "Gemma", "generateContent"),
         m("gemini-embedding-2", "Embedding", "embedContent"),
     ];
@@ -473,7 +475,7 @@ fn recording_asks_once_each_and_never_saves_the_key() {
 
     // Busy is not tried again here, and without a first reply there is no second question.
     let (busy, requests) = recorded((0..20).map(|_| fail(503, "", &format!(r#"{{"error":{{"code":"unavailable","message":"about {KEY}"}}}}"#))).collect());
-    assert_eq!((busy.len(), requests, busy[0].file.as_str()), (9, 9, "text.503.json"));
+    assert_eq!((busy.len(), requests, busy[0].file.as_str()), (7, 7, "text.503.json"));
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     assert!(record::save(&dir, &busy, &key).is_err());
@@ -486,4 +488,63 @@ fn recording_asks_once_each_and_never_saves_the_key() {
         assert_eq!(record::search(&[dir.clone()], &key).2.len(), 1, "form {i} was missed");
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Real replies (samples/README.md).
+macro_rules! recorded {
+    ($name:literal) => {
+        include_str!(concat!("samples/recorded/gemini-3.8-flash/", $name))
+    };
+}
+
+#[test]
+fn recorded_gemini_replies_are_read_right() {
+    let garden = || Ok(serde_json::json!({"entry": "garden"}));
+    let summary: Value = serde_json::from_str(recorded!("summary.json")).unwrap();
+    for (name, body, text, calls) in [
+        ("text", recorded!("text.sse"), None, vec![]),
+        ("one-tool", recorded!("one-tool.sse"), Some(""), vec![garden()]),
+        ("one-tool-answer", recorded!("one-tool-answer.sse"), Some("fern-42"), vec![]),
+        ("two-tools", recorded!("two-tools.sse"), Some(""), vec![garden(), Ok(serde_json::json!({"entry": "river"}))]),
+        ("two-tools-answer", recorded!("two-tools-answer.sse"), Some("fern-42 pebble-17"), vec![]),
+        ("long-1", recorded!("long-1.sse"), Some("6"), vec![]),
+        ("long-2", recorded!("long-2.sse"), Some("1"), vec![]),
+        ("long-3", recorded!("long-3.sse"), Some("2"), vec![]),
+    ] {
+        let s = serve(vec![ok(body), ok(body)]);
+        let p = provider_of(Service::Gemini, &s.address);
+        let mut c = gemini();
+        let (r, seen) = send(&p, &c);
+        let r = r.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let shown: String = seen.iter().map(|e| if let Event::Text(t) = e { t.as_str() } else { panic!("{name}: {e:?}") }).collect();
+        assert_eq!(shown, r.text, "{name}");
+        assert!(text.map_or(r.text.contains("oss"), |t| r.text == t), "{name}: {}", r.text);
+        assert_eq!(r.calls.iter().map(|c| c.args.clone()).collect::<Vec<_>>(), calls, "{name}");
+        let tokens = &summary[format!("{name}.sse")]["tokens"];
+        assert_eq!([r.usage.input, r.usage.output, r.usage.cache_read].map(Value::from), [&tokens["sent"], &tokens["received"], &tokens["cached"]].map(Value::clone), "{name}");
+        assert_eq!(r.usage.cache_read > 0, name.starts_with("long"), "{name}");
+
+        // Its sealed reasoning goes back exactly as it came.
+        let seal = body.split("\"signature\":\"").nth(1).unwrap().split('"').next().unwrap();
+        c.reply(&r);
+        c.person("Go on");
+        send(&p, &c).0.unwrap();
+        assert_eq!(sent(&s, 1)["input"][1], serde_json::json!({"type": "thought", "signature": seal}), "{name}");
+    }
+
+    // Two real refusals, then what cannot be asked for: a reply cut off and broken arguments, made from a real one.
+    let one = recorded!("one-tool.sse");
+    let cut = &one[..one.find("event: interaction.completed").unwrap()];
+    for (answer, want, requests) in [
+        (ok(recorded!("too-long.sse")), Kind::CutShort, 1),
+        (fail(400, "", recorded!("refused-key.400.json")), Kind::Key, 1),
+        (ok(cut), Kind::Network, 3),
+    ] {
+        let s = serve((0..3).map(|_| answer.clone()).collect());
+        let e = send(&provider_of(Service::Gemini, &s.address), &gemini()).0.unwrap_err();
+        assert_eq!((e.kind, s.requests().len()), (want, requests));
+    }
+    let s = serve(vec![ok(&one.replace(r#"\"garden\"}"#, r#"\"garden"#))]);
+    let r = send(&provider_of(Service::Gemini, &s.address), &gemini()).0.unwrap();
+    assert_eq!(r.calls[0].args, Err(r#"{"entry":"garden"#.into()));
 }

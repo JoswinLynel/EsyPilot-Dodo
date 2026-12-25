@@ -1,0 +1,115 @@
+{
+  "text.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "100 characters, 0 tool calls",
+    "first_ms": 1899,
+    "longest_pause_ms": 89,
+    "tokens": {
+      "sent": 86,
+      "received": 46,
+      "cached": 0
+    }
+  },
+  "one-tool.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "0 characters, 1 tool calls",
+    "first_ms": 1796,
+    "longest_pause_ms": 39,
+    "tokens": {
+      "sent": 103,
+      "received": 66,
+      "cached": 0
+    }
+  },
+  "one-tool-answer.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "7 characters, 0 tool calls",
+    "first_ms": 1747,
+    "longest_pause_ms": 5,
+    "tokens": {
+      "sent": 181,
+      "received": 41,
+      "cached": 0
+    }
+  },
+  "two-tools.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "0 characters, 2 tool calls",
+    "first_ms": 2312,
+    "longest_pause_ms": 71,
+    "tokens": {
+      "sent": 115,
+      "received": 106,
+      "cached": 0
+    }
+  },
+  "two-tools-answer.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "17 characters, 0 tool calls",
+    "first_ms": 2200,
+    "longest_pause_ms": 5,
+    "tokens": {
+      "sent": 246,
+      "received": 137,
+      "cached": 0
+    }
+  },
+  "too-long.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "CutShort (incomplete)",
+    "first_ms": 2380,
+    "longest_pause_ms": 0,
+    "tokens": null
+  },
+  "refused-key.400.json": {
+    "model": "gemini-3.8-flash",
+    "outcome": "Key (400 invalid_argument API_KEY_INVALID )",
+    "first_ms": 28,
+    "longest_pause_ms": null,
+    "tokens": null
+  },
+  "reasoning.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "0 characters, 1 tool calls",
+    "first_ms": 7600,
+    "longest_pause_ms": 13,
+    "tokens": {
+      "sent": 118,
+      "received": 976,
+      "cached": 0
+    }
+  },
+  "long-1.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "1 characters, 0 tool calls",
+    "first_ms": 2044,
+    "longest_pause_ms": 0,
+    "tokens": {
+      "sent": 7036,
+      "received": 75,
+      "cached": 4992
+    }
+  },
+  "long-2.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "1 characters, 0 tool calls",
+    "first_ms": 1779,
+    "longest_pause_ms": 14,
+    "tokens": {
+      "sent": 7129,
+      "received": 60,
+      "cached": 4989
+    }
+  },
+  "long-3.sse": {
+    "model": "gemini-3.8-flash",
+    "outcome": "1 characters, 0 tool calls",
+    "first_ms": 3432,
+    "longest_pause_ms": 5,
+    "tokens": {
+      "sent": 7207,
+      "received": 48,
+      "cached": 5085
+    }
+  }
+}

@@ -5,6 +5,9 @@
 //!
 //! `esypilot --check-models gemini`: the connection test on every model the account lists, one line each. Two short
 //! requests per model.
+//!
+//! `esypilot --find-key`: only the search for the key. It must be started outside the Claude app, which shows the
+//! programs it starts a private copy of the person's folders.
 use super::http::Tap;
 use super::keys::{self, Secret};
 use super::{check, gemini, Conversation, Kind, Model, Provider, Reply, Service, Tool, ToolResult};
@@ -31,6 +34,10 @@ pub fn run(args: &[String], address: &str, places: &[PathBuf]) -> i32 {
 
 pub fn run_models(args: &[String], address: &str) -> i32 {
     end(go_models(args, address))
+}
+
+pub fn run_find(address: &str, places: &[PathBuf]) -> i32 {
+    end(go_find(address, places))
 }
 
 fn end(r: Result<(), String>) -> i32 {
@@ -104,7 +111,17 @@ fn go(args: &[String], address: &str, places: &[PathBuf]) -> Result<(), String> 
     let all = tauri::async_runtime::block_on(record(p, refused, model));
     save(dir, &all, &key)?;
     println!("Saved {} replies in {}", all.len(), dir.display());
-    let (files, unread, found) = search(places, &key);
+    say_where(places, &key)
+}
+
+/// Free, and nothing is sent.
+fn go_find(address: &str, places: &[PathBuf]) -> Result<(), String> {
+    say_where(places, &load(address)?)
+}
+
+fn say_where(places: &[PathBuf], key: &Secret) -> Result<(), String> {
+    let (files, unread, found) = search(places, key);
+    places.iter().for_each(|p| println!("Searching {}", p.display()));
     println!("Your key in EsyPilot's own files: {} ({files} files searched, {unread} could not be read)", if found.is_empty() { "not found" } else { "FOUND" });
     found.iter().for_each(|f| println!("  {}", f.display()));
     if found.is_empty() { Ok(()) } else { Err("Tell Claude about this. Do not share these files.".into()) }
@@ -146,10 +163,15 @@ pub async fn record(mut p: Provider, mut refused: Provider, model: &str) -> Vec<
     ask(&p, &tap, &new(brief, "Write a story of 500 words about moss."), 40, "too-long", &mut all).await;
     ask(&refused, &tap, &new(brief, "Hello"), MAX_OUTPUT, "refused-key", &mut all).await;
     ask(&p, &tap, &new(brief, "Six people sit at a round table. Ann is not beside Ben, Cy is opposite Di, and Ed is two seats from Flo. How many seatings are there, counting rotations once?"), MAX_OUTPUT, "reasoning", &mut all).await;
-    // The same long start three times: Google caches from 4,096 tokens on, and not always at the first chance.
+    // One long conversation, as a task will be: Google caches from 4,096 tokens on, and models before Gemini 4 only what
+    // a request repeats from a whole earlier one.
     let list: String = (1..=300).map(|i| format!("Entry {i}: shelf {}, row {}, {} grams of moss.\n", i % 7 + 1, i % 23 + 1, i * 37 % 900)).collect();
-    for (i, entry) in [12, 140, 288].into_iter().enumerate() {
-        ask(&p, &tap, &new(&format!("{brief} Answer from this list.\n{list}"), &format!("On which shelf is entry {entry}? Reply with the number only.")), MAX_OUTPUT, &format!("long-start-{}", i + 1), &mut all).await;
+    let on_shelf = |entry: u32| format!("On which shelf is entry {entry}? Reply with the number only.");
+    let mut c = new(&format!("{brief} Answer from this list.\n{list}"), &on_shelf(12));
+    for (i, next) in [140, 288, 0].into_iter().enumerate() {
+        let Some(r) = ask(&p, &tap, &c, MAX_OUTPUT, &format!("long-{}", i + 1), &mut all).await else { break };
+        c.reply(&r);
+        c.person(&on_shelf(next)); // the last one is never sent
     }
     all
 }

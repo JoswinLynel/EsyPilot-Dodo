@@ -12,8 +12,9 @@
 - Order changed by the owner: Gemini first, OpenAI second, the others on hold until there are keys. No part of a saved key is ever shown.
 - Step 5: the "AI provider" section in Settings, for Gemini: add, check, replace and remove a key, choose a model, test the connection, tokens used this month. OpenAI is listed as not available yet. The sidebar shows the state and opens it. Only the main window can use the new commands. New check `scripts/provider-check.mjs`: every state by keyboard in the real app, and a search for the key in every file and message.
 - Step 6, code only: the Gemini adapter on the Interactions API and the connection test. The recommended model is Gemini Helium, which replaced 3.8 Flash. It passed its live Test connection with the owner's own key on 25 December 2026, on Gemini 3.8 Flash.
-- Step 6, recordings: `esypilot --record-provider gemini <model> <empty folder>` saves real replies for the tests, at most 11 short requests, and searches EsyPilot's own files for the key. Checked against the stand-in only; the owner's run follows.
-- The recommended Gemini model is 3.8 Flash again (owner, to keep costs low). `esypilot --check-models gemini` runs the connection test on every model the account lists; checked against the stand-in only.
+- Step 6, recordings: `esypilot --record-provider gemini <model> <empty folder>` saves real replies for the tests, at most 11 short requests, and searches EsyPilot's own files for the key.
+- The recommended Gemini model is 3.8 Flash again (owner, to keep costs low). `esypilot --check-models gemini` runs the connection test on every model the account lists.
+- Step 6 with real Gemini: 14 of 15 listed models pass; the fifteenth, Argon, was shut down by Google and is no longer listed. Eleven recorded replies from 3.8 Flash are now unit tests. Google's cache reused about 70% of a long conversation. The silence limit is 180 s instead of 90 s, because Gemini sends nothing while it reasons. New `esypilot --find-key`: the search for the key alone, free, nothing sent.
 
 ### After Milestone 2
 
