@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Milestone 3: cloud AI foundation (in progress)
+### Milestone 3: cloud AI foundation (approved 25 December 2026 with Gemini only; OpenAI still to do)
 
 - Plan approved with D-036 to D-041 ([m3-plan.md](docs/milestones/m3-plan.md)).
 - Step 1: `reqwest` with `rustls` and `ring`; the gateway's internal types with a conversation that can only be added to; the gateway document corrected.

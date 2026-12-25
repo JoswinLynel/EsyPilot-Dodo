@@ -6,14 +6,14 @@ An EsyAI product. Separate from EsyType.
 
 ## Status
 
-**Milestone 2 (Windows automation foundation): approved on 25 December 2026**, with the Outlook spike (step 10) still to do and other items open (see the report). The engine that reads and operates Windows apps is built and tested, but EsyPilot cannot do tasks yet: Milestone 3 connects the AI provider, and tasks follow in Milestone 4.
+**Milestone 3 (cloud AI foundation): approved on 25 December 2026 with Google Gemini only.** OpenAI follows when the owner has a key, and other items are open (see the report). EsyPilot can operate Windows apps (Milestone 2) and talk to Gemini, but it cannot do tasks yet: they follow in Milestone 4.
 
 | Milestone | State |
 |---|---|
 | 0 Discovery and architecture | Approved |
 | 1 Desktop foundation | Approved; manual checks for Esc twice and the shortcut open |
 | 2 Windows automation foundation | Approved; Outlook spike and other items open |
-| 3 Cloud AI foundation | In progress ([plan](docs/milestones/m3-plan.md) approved) |
+| 3 Cloud AI foundation | Approved with Gemini only; OpenAI and other items open |
 | 4 to 9 | Not started |
 
 ## Read this first
