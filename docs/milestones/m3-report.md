@@ -1,6 +1,6 @@
 # Milestone 3 report: AI providers
 
-Date: 25 December 2026. **Approved by the owner on 25 December 2026 with Gemini only**, OpenAI to follow when there is a key, and with the open items in section 5. Built on branch `milestone-3`, not merged yet. Scope from the [plan](m3-plan.md): EsyPilot can keep a key for an AI provider, choose a model, check that it works, talk to it and count what it uses. Nothing in EsyPilot acts on a model's words yet; that is Milestone 4.
+Date: 25 December 2026. **Approved by the owner on 25 December 2026 with Gemini only**, OpenAI to follow when there is a key, and with the open items in section 5. Built on branch `milestone-3` and merged into main on 25 December 2026. Scope from the [plan](m3-plan.md): EsyPilot can keep a key for an AI provider, choose a model, check that it works, talk to it and count what it uses. Nothing in EsyPilot acts on a model's words yet; that is Milestone 4.
 
 **Gemini works. OpenAI is not built: it waits for the owner's key (D-040).** Anthropic has an adapter that was built first and has never spoken to the real service; it is not offered in the app. OpenRouter and Groq are on hold.
 
