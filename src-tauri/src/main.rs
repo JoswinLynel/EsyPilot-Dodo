@@ -4,10 +4,10 @@
 #[macro_use]
 mod logs;
 mod automation;
-#[allow(dead_code)] // the provider screen uses it from step 5 of the Milestone 3 plan
 mod gateway;
 mod keyhook;
 mod overlay;
+mod provider;
 mod selftest;
 mod storage;
 
@@ -29,6 +29,7 @@ pub struct Shared {
     pub settings: Mutex<Settings>,
     problem: Mutex<Problem>,
     pub db: Mutex<rusqlite::Connection>,
+    pub provider: Mutex<provider::Live>, // lock `db` first where both are needed
     pub cursor: Option<overlay::Cursor>,
     dodo_menu: Mutex<Option<CheckMenuItem<Wry>>>,
     shortcut_ok: Mutex<bool>,
@@ -464,12 +465,13 @@ fn main() {
     let mouse_check = args.iter().position(|a| a == "--mouse-check").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
+    let provider = provider::load(&db);
     let shortcut = valid_shortcut(&settings.shortcut).expect("checked above");
     let cursor = overlay::Cursor::start();
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
-    if self_test.is_some() || automation_test.is_some() || interrupt_test.is_some() || mouse_check.is_some() {
-        context.config_mut().identifier.push_str(".selftest"); // never hands off to a running EsyPilot
+    if std::env::var_os("ESYPILOT_DATA_DIR").is_some() {
+        context.config_mut().identifier.push_str(".selftest"); // a test run never hands off to a running EsyPilot
     }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_main(app)))
@@ -478,6 +480,7 @@ fn main() {
             settings: Mutex::new(settings),
             problem: Mutex::new(Problem { reset, kept: kept.map(|k| k.display().to_string()) }),
             db: Mutex::new(db),
+            provider: Mutex::new(provider),
             cursor,
             dodo_menu: Mutex::new(None),
             shortcut_ok: Mutex::new(false),
@@ -514,7 +517,19 @@ fn main() {
             info!("ready");
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_state, save_settings, cursor_demo, dodo_layout])
+        .invoke_handler(tauri::generate_handler![
+            app_state,
+            save_settings,
+            cursor_demo,
+            dodo_layout,
+            provider::provider_state,
+            provider::provider_save_key,
+            provider::provider_remove_key,
+            provider::provider_set_model,
+            provider::provider_test,
+            provider::provider_stop,
+            provider::provider_page
+        ])
         .build(context)
         .expect("EsyPilot failed to start");
     app.run(|_app, e| {

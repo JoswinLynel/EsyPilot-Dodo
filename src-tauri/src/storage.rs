@@ -11,6 +11,10 @@ const MIGRATIONS: &[&str] = &[
     // 2: Milestone 2, the apps and folders the person lets EsyPilot use (screens arrive in Milestone 4)
     "CREATE TABLE app_grants (app TEXT PRIMARY KEY, granted_ms INTEGER NOT NULL);
      CREATE TABLE folder_grants (path TEXT PRIMARY KEY, can_change INTEGER NOT NULL DEFAULT 0, granted_ms INTEGER NOT NULL);",
+    // 3: Milestone 3, the AI provider (its key is in Windows Credential Manager, never here) and the tokens used
+    "CREATE TABLE provider (service TEXT PRIMARY KEY, saved TEXT NOT NULL, models TEXT NOT NULL, model TEXT NOT NULL, ready INTEGER NOT NULL, test TEXT NOT NULL);
+     CREATE TABLE usage (day TEXT NOT NULL, service TEXT NOT NULL, model TEXT NOT NULL, requests INTEGER NOT NULL, sent INTEGER NOT NULL,
+       received INTEGER NOT NULL, cached INTEGER NOT NULL, PRIMARY KEY (day, service, model));",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

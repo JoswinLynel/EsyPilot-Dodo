@@ -1,7 +1,19 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The main window: reads the app's state and is the only window that can change settings.",
+  "description": "The main window: reads the app's state and is the only window that can change settings or the AI provider.",
   "windows": ["main"],
-  "permissions": ["core:default", "allow-app-state", "allow-save-settings", "allow-cursor-demo"]
+  "permissions": [
+    "core:default",
+    "allow-app-state",
+    "allow-save-settings",
+    "allow-cursor-demo",
+    "allow-provider-state",
+    "allow-provider-save-key",
+    "allow-provider-remove-key",
+    "allow-provider-set-model",
+    "allow-provider-test",
+    "allow-provider-stop",
+    "allow-provider-page"
+  ]
 }

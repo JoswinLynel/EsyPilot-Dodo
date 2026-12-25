@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-provider-state"
+description = "Enables the provider_state command without any pre-configured scope."
+commands.allow = ["provider_state"]
+
+[[permission]]
+identifier = "deny-provider-state"
+description = "Denies the provider_state command without any pre-configured scope."
+commands.deny = ["provider_state"]

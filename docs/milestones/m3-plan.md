@@ -1,6 +1,6 @@
 # Milestone 3 plan: cloud AI foundation
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-036 to D-041. Work is on the `milestone-3` branch; steps 1 to 4 are built, and step 4 is not yet proven against the real service. The owner has a Gemini key with prepaid credits and will get an OpenAI key later, so Gemini comes first and OpenAI second; Anthropic, OpenRouter and Groq wait until the owner has keys for them (D-040). Step 5's design is drawn and waits for the owner's OK.
+Status: **approved by the owner on 25 December 2026**, with decisions D-036 to D-041. Work is on the `milestone-3` branch; steps 1 to 5 and the code of step 6 are built. No adapter is proven against the real service yet: that needs the owner's key. The owner has a Gemini key with prepaid credits and will get an OpenAI key later, so Gemini comes first and OpenAI second; Anthropic, OpenRouter and Groq wait until the owner has keys for them (D-040). The owner approved step 5's design on 25 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-3-cloud-ai-foundation). Design from the [model gateway](../architecture/model-gateway.md), the [security model](../architecture/security-model.md) and the [testing strategy](../testing/strategy.md). The providers' documentation was read again on 25 December 2026 (risk R-14), and four points in the approved gateway design no longer hold. Section 4 lists them.
 
@@ -49,7 +49,7 @@ New code in `src-tauri/src/gateway/`. It knows nothing about `automation/`; the 
 
 The four adapters are a plain Rust `enum`, not a plug-in system: there are four, all known.
 
-**Storage.** One migration (the third) with two tables: `provider` (which service, address, chosen model, what the probe found) and `usage` (day, provider, model, requests, tokens in, out, read from cache, written to cache). No key or part of a key.
+**Storage.** One migration (the third) with two tables: `provider` (which service, since when a key is saved, its models, the chosen one, the last test) and `usage` (day, provider, model, requests, tokens in, out, read from cache). No key or part of a key. The address is kept with the key in Credential Manager, not here.
 
 **Dependencies.** `reqwest` 0.13.5 with `rustls` and `ring`. A scratch project compiled and created a client with them offline on this PC in 42 seconds; no real secure connection has been made yet. They add 11 libraries to the lockfile: getrandom 0.2.17, hyper-rustls, ring, rustls, rustls-pki-types, rustls-platform-verifier, rustls-webpki, subtle, tokio-rustls, untrusted and zeroize. Certificates are checked against Windows' own store, with none pinned (Anthropic is changing its certificates and asks clients not to pin). Credential Manager needs one more feature of the `windows` library already used.
 
@@ -67,7 +67,7 @@ Considered and not chosen: Windows' built-in WinHTTP (no new libraries, but much
 Smaller changes:
 - OpenAI and Gemini **store conversations by default** (Gemini for 55 days on the paid tier). EsyPilot always sends `store: false` (D-037).
 - Newer Claude models refuse a forced tool call, so the probe asks for the tool in words.
-- Recommended models, as a starting suggestion until Milestone 4 measures real tasks: Claude Sonnet 5.6, GPT-6.2 Sol, Gemini 3.8 Flash. The person's choice always wins.
+- Recommended models, as a starting suggestion until Milestone 4 measures real tasks: Claude Sonnet 5.6, GPT-6.2 Sol, Gemini Helium. The person's choice always wins. The plan first named Gemini 3.8 Flash; on 25 December 2026 Google's documentation lists that as the previous generation and Helium as its replacement.
 
 After approval, step 1 corrects the gateway document.
 
@@ -119,11 +119,16 @@ Two short requests: the model is asked to call one harmless tool with a code wor
 
 ## 6. The screen
 
-Settings gets an "AI provider" section: provider, key, model, Test connection, and tokens used. Home shows the provider and model in place of "No AI provider yet", and still says that tasks come later. EsyPilot's own white and moss-green design applies (D-026). The unslop audit and the design are shown to the owner first (item 5). States to draw: none, checking, ready, key refused, no credit, offline, model cannot do tasks.
+Settings gets an "AI provider" section: provider, key, model, Test connection, and tokens used. The sidebar shows its state in place of "No AI provider yet" and opens the section; Home says what to do first, and still says that tasks come later. EsyPilot's own white and moss-green design applies (D-026). The unslop audit and the design are shown to the owner first (item 5). States to draw: none, checking, ready, key refused, no credit, offline, model cannot do tasks.
 
-The design is on the canvas "EsyPilot redesign", page "AI provider keys": eleven drawings, one per state. **Proposed; not built until the owner approves it.** Facts it rests on, from Google's documentation (25 December 2026):
+The design is on the canvas "EsyPilot redesign", page "AI provider keys": eleven drawings, one per state. **Approved by the owner and built on 25 December 2026.** Different from the drawings: OpenAI is listed as "Not available in EsyPilot yet", without buttons, until its adapter exists (D-040); a check or test can be stopped; refusals the drawings did not cover have their own sentences; Edge's eye button, which would show the pasted key, is turned off.
+
+Facts it rests on, from Google's documentation (25 December 2026):
 - Prepaid credits at zero stop every key of that billing account, with status 402. New credits can take a while to count; Google gives no time.
-- A new key can be refused with 401 for about a minute. Older keys without a restriction to the Gemini API are rejected.
+- A new key can be refused for about a minute. Older keys without a restriction to the Gemini API are rejected.
+- Seen from the real service, with an invented key: a wrong key gives status 400 with the reason `API_KEY_INVALID`, not 401, and streamed requests wrap the error in a list. The adapter knows both.
+
+**Checked** with `node scripts/provider-check.mjs <EsyPilot.exe> <empty folder>`: it drives the real app by keyboard through every state against a stand-in for Google on this PC, takes a picture of each, and does the no-leak search of section 8 with invented keys. It proves EsyPilot's side only. The stand-in is accepted only from a run with its own data folder, and only on this PC. Result on the release build, 25 December 2026: 53 of 53; 47 unit tests pass. The Milestone 1 self-test, three runs: everything passes except "Esc twice", skipped each time because another window came forward during its 960 ms pause (known, see the Milestone 2 report; its quick half worked).
 
 ## 7. Order of work
 

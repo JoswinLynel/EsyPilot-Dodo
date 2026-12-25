@@ -1,0 +1,292 @@
+// Drives the AI provider card in the real app with the keyboard alone, through every state, against a stand-in for
+// Google on this PC, and searches everything the app wrote or sent to its windows for the key. The key is invented and
+// the replies are hand-written: this checks EsyPilot's side and says nothing about Gemini itself.
+//   node scripts/provider-check.mjs <EsyPilot.exe> <empty output folder>
+import { createServer } from "node:http";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const [exe, outArg] = process.argv.slice(2);
+if (!exe || !outArg) { console.error("usage: node provider-check.mjs <EsyPilot.exe> <empty output folder>"); process.exit(2); }
+const out = resolve(outArg), data = join(out, "data");
+if (existsSync(out) && readdirSync(out).length) { console.error(`${out} is not empty`); process.exit(2); }
+mkdirSync(data, { recursive: true });
+
+const KEY = "INVENTED/key+0042=not~real", OTHER = "INVENTED/key+0043=not~real";
+const results = [];
+const check = (name, ok, detail = "") => { results.push({ name, ok: !!ok, detail: String(detail) }); console.log(`${ok ? "pass" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- the stand-in for Google
+let mode = "ok";
+const seen = [];
+const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n";
+const step = (index, s, deltas) => [{ event_type: "step.start", index, step: s }, ...deltas.map((delta) => ({ event_type: "step.delta", index, delta })), { event_type: "step.stop", index }];
+const done = (status) => ({ event_type: "interaction.completed", interaction: { status, usage: { total_input_tokens: 210, total_output_tokens: 12, total_thought_tokens: 30 } } });
+const models = ["gemini-3.8-flash|Gemini 3.8 Flash", "gemini-helium|Gemini Helium", "gemini-4-neon|Gemini Neon", "gemini-3.5-flash-lite|Gemini 3.5 Flash-Lite", "gemini-nano-banana-3|Pictures"]
+  .map((m) => m.split("|")).map(([id, displayName]) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ["generateContent"] }));
+const server = createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", async () => {
+    const key = req.headers["x-goog-api-key"];
+    seen.push({ url: req.url, key, elsewhere: [req.url, body, ...Object.entries(req.headers).filter(([k]) => k !== "x-goog-api-key").flat()].join("\n") });
+    const fail = (status, error) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { message: `about ${key}`, ...error } })); };
+    if (mode === "slow") return; // never answers
+    if (mode === "offline") return req.socket.destroy();
+    if (mode === "badkey") return fail(400, { code: 400, status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] });
+    if (req.url.startsWith("/v1beta/models")) { await sleep(300); res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ models })); }
+    if (mode === "nocredit") return fail(402, { code: "payment_required" });
+    if (mode === "account") return fail(403, { code: "permission_denied" });
+    await sleep(500);
+    const input = JSON.parse(body).input, result = input.find((s) => s.type === "function_result");
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const says = (text) => sse([...step(0, { type: "model_output" }, [{ type: "text", text }]), done("completed")]);
+    if (mode === "notool") return res.end(says("moss"));
+    if (result) return res.end(says(result.result[0].text));
+    res.end(sse([...step(0, { type: "thought" }, [{ type: "thought_signature", signature: "sig" }]),
+      ...step(1, { type: "function_call", id: "c1", name: "look_up", arguments: {} }, [{ type: "arguments_delta", arguments: '{"entry":"garden"}' }]), done("requires_action")]));
+  });
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+
+// ---- the app, with its own data folder, keys and browser profile
+const port = 9300 + (process.pid % 600);
+const start = () => spawn(exe, [], { env: { ...process.env, ESYPILOT_DATA_DIR: data, ESYPILOT_TEST_PROVIDER: `http://127.0.0.1:${server.address().port}`, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: "ignore" });
+
+async function attach(page) {
+  for (let i = 0; i < 100; i++) {
+    const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json(), () => []);
+    const t = list.find((t) => t.type === "page" && (page === "dodo" ? /dodo\.html/.test(t.url) : !/dodo\.html/.test(t.url) && /tauri\.localhost/.test(t.url)));
+    if (t) {
+      const ws = new WebSocket(t.webSocketDebuggerUrl), waiting = new Map();
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      let n = 0;
+      ws.onmessage = (m) => { const v = JSON.parse(m.data); if (v.id) { waiting.get(v.id)?.(v); waiting.delete(v.id); } };
+      const send = (method, params = {}) => new Promise((r) => { waiting.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+      const js = async (expression) => { const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r.result?.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails)); return r.result.result.value; };
+      return { send, js };
+    }
+    await sleep(200);
+  }
+  throw new Error(`no ${page} window`);
+}
+
+let app = start(), w, heard = "";
+// Everything the core sends to the window: answers to commands, and events.
+const listenIn = `(() => { window.__heard = []; const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); r.clone().text().then((t) => window.__heard.push(t)); return r; };
+  const t = window.__TAURI_INTERNALS__; return t.invoke("plugin:event|listen", { event: "provider", target: { kind: "Any" }, handler: t.transformCallback((e) => window.__heard.push(JSON.stringify(e))) }).then(() => true); })()`;
+const text = () => w.js("[...document.querySelectorAll('.main, .side')].map((e) => e.innerText).join('\\n')");
+const until = async (what, ms = 12000) => { const end = Date.now() + ms; let t; do { t = await text(); if (t.includes(what)) return true; await sleep(60); } while (Date.now() < end); console.log(`waited for "${what}", saw:\n${t}`); return false; };
+const codes = { Tab: 9, Enter: 13, Escape: 27, Space: 32, ArrowDown: 40, ArrowUp: 38 };
+const press = async (key, modifiers = 0) => {
+  const k = { key: key === "Space" ? " " : key, code: key, windowsVirtualKeyCode: codes[key], modifiers };
+  await w.send("Input.dispatchKeyEvent", { type: "keyDown", ...k, ...(key === "Enter" ? { text: "\r" } : key === "Space" ? { text: " " } : {}) });
+  await w.send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
+  await sleep(80);
+};
+const at = () => w.js("(() => { const e = document.activeElement; return e.id || e.innerText || e.getAttribute('aria-label') || e.tagName; })()");
+const tabTo = async (what) => { for (let i = 0; i < 40; i++) { if ((await at()).trim() === what) return true; await press("Tab"); } return false; };
+const paste = (t) => w.send("Input.insertText", { text: t });
+const pictures = [];
+const picture = async (name) => {
+  for (const [suffix, width, height] of [["", 1120, 1010], ["-narrow", 844, 1100]]) {
+    await w.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await sleep(250);
+    const over = await w.js("[...document.querySelectorAll('.ai *, .ask *, .side *')].filter((e) => !e.closest('svg,select,.sr-only') && e.tagName !== 'INPUT' && getComputedStyle(e).display !== 'inline' && e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ': ' + e.textContent.slice(0, 40)).join(' | ')");
+    if (over) check(`nothing cut off: ${name}${suffix}`, false, over);
+    const r = await w.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(out, `${name}${suffix}.png`), Buffer.from(r.result.data, "base64"));
+    pictures.push(name + suffix);
+  }
+  await w.send("Emulation.clearDeviceMetricsOverride");
+};
+// Edge's own button inside the password field: "shown", "hidden", or "missing" if this check no longer finds it.
+const eye = async () => {
+  const find = (n) => (n.attributes ?? []).includes("-ms-reveal") ? n : [...(n.children ?? []), ...(n.shadowRoots ?? [])].map(find).find(Boolean);
+  const n = find((await w.send("DOM.getDocument", { depth: -1, pierce: true })).result.root);
+  return !n ? "missing" : (await w.send("DOM.getBoxModel", { nodeId: n.nodeId })).result?.model?.width ? "shown" : "hidden";
+};
+const connect = async () => { w = await attach("main"); await until("Good "); await w.js(listenIn); };
+const collect = async () => { heard += (await w.js("window.__heard.join('\\n') + document.documentElement.outerHTML + [...document.querySelectorAll('input')].map((i) => i.value).join('\\n') + JSON.stringify(localStorage) + JSON.stringify(sessionStorage)")) + "\n"; };
+
+try {
+  await connect();
+  await picture("home-first");
+  check("home says what to do first", await until("Set up AI to get started", 100));
+  check("sidebar opens the card by keyboard", await tabTo("Set up AI") && (await press("Enter"), await until("No key yet")) && (await at()) === "ai", await at());
+  await picture("first");
+
+  await press("Tab");
+  check("Add key is the next stop", (await at()) === "ai-add", await at());
+  await press("Enter");
+  check("the key field has the focus", (await at()) === "ai-key", await at());
+  await press("Escape");
+  check("Esc closes the form", (await at()) === "ai-add", await at());
+  await press("Enter");
+  await paste("two words");
+  check("no eye that shows the key", (await eye()) === "hidden", await eye());
+  await press("Enter");
+  check("what cannot be a key is refused here", await until("not a whole key") && seen.length === 0, `${seen.length} requests`);
+  await w.js("document.getElementById('ai-key').focus()");
+
+  mode = "badkey";
+  await paste(KEY);
+  await picture("add");
+  await press("Enter");
+  check("a refused key is not saved", await until("did not accept this key, so it was not saved"));
+  check("focus is back in the empty field", (await at()) === "ai-key" && (await w.js("document.getElementById('ai-key').value")) === "", await at());
+  await picture("refused");
+
+  mode = "slow";
+  await paste(KEY);
+  await press("Enter");
+  check("checking", await until("Checking the key with Google"));
+  check("focus is on Cancel while checking", (await at()) === "ai-stop", await at());
+  check("the field is empty while checking", (await w.js("document.getElementById('ai-key').value")) === "");
+  await picture("checking");
+  await press("Enter");
+  check("Cancel stops the check", await until("No key yet", 2000));
+
+  mode = "offline";
+  await paste(KEY);
+  await press("Enter");
+  check("no connection, nothing saved", await until("could not reach Google, so the key was not saved"));
+
+  mode = "ok";
+  await paste(`  ${KEY}\n`);
+  await press("Enter");
+  check("an accepted key is saved", await until("Key saved. Test it once to finish"));
+  check("focus is on Test connection", (await at()) === "ai-test", await at());
+  check("Helium is chosen, and models for pictures are left out", await w.js("(() => { const s = document.getElementById('ai-model'); return s.value === 'gemini-helium' && s.options[0].text === 'Gemini Helium (recommended)' && s.options.length === 4; })()"));
+  check("sidebar: finish", await until("Finish AI setup", 100));
+  await picture("model");
+
+  mode = "notool";
+  await press("Enter");
+  check("a model that ignores the tool does not pass", await until("Key saved. This model cannot do tasks") && await until("Did not use the tool", 100));
+  await picture("model-no");
+
+  mode = "slow";
+  await press("Enter");
+  check("testing", await until("Testing the connection") && (await at()) === "ai-stop", await at());
+  await picture("testing");
+  await press("Enter");
+  check("Stop ends the test and keeps the earlier result", await until("This model cannot do tasks", 2000));
+
+  for (const [m, words, name] of [["account", "Google refuses its project", "account"], ["nocredit", "Key saved, but out of credits", "nocredit-first"], ["badkey", "Google does not accept it", "key-no-more"], ["offline", "Google is not reachable", "offline-first"]]) {
+    mode = m;
+    await press("Enter");
+    check(`test: ${m}`, await until(words, 20000));
+    check(`focus after ${m}`, (await at()) === "ai-test", await at());
+    await picture(name);
+  }
+
+  mode = "ok";
+  await press("Enter");
+  check("a model that uses the tool passes", await until("In use. Key saved ") && await until("today at ", 100));
+  check("sidebar: ready", await until("Gemini ready", 100));
+  check("tokens are counted", await until("630 tokens sent, 126 received", 100)); // three replies of 210 and 42
+  await picture("ready");
+  await w.js("[...document.querySelectorAll('.nav')].find((n) => n.innerText === 'Home').click()");
+  check("home when ready", await until("Tasks come in the next version", 1000));
+  await picture("home-ready");
+  await w.js("document.querySelector('.side-status').click()");
+  await until("Google Gemini");
+  await w.js("document.getElementById('ai-test').focus()");
+
+  mode = "nocredit";
+  await press("Enter");
+  check("out of credits", await until("In use, but out of credits") && await until("Gemini out of credits", 100));
+  check("no offer of a provider that is not there", !(await text()).includes("Use OpenAI"));
+  await picture("nocredit");
+
+  mode = "offline";
+  await press("Enter");
+  check("not reachable", await until("In use, but not reachable", 20000));
+  await picture("offline");
+  await collect();
+  app.kill();
+  await sleep(1500);
+
+  // Started again: the key and the last lasting result are still there, the passing problem is not.
+  mode = "ok";
+  app = start();
+  await connect();
+  check("after a restart", await until("Gemini out of credits"));
+  await tabTo("Gemini out of credits");
+  await press("Enter");
+  await press("Tab");
+  await press("Enter");
+  check("Test again works after a restart", await until("In use. Key saved "));
+  await w.js("document.getElementById('ai-model').focus()");
+  await w.js("(() => { const s = document.getElementById('ai-model'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'gemini-4-neon'); s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  check("another model must pass its own test", await until("Key saved. Test it once to finish"));
+
+  mode = "badkey";
+  check("Replace key by keyboard", await tabTo("ai-replace") || (await w.js("document.getElementById('ai-replace').focus()"), true));
+  await press("Enter");
+  await paste(OTHER);
+  await press("Enter");
+  check("a refused replacement keeps the old key", await until("The key you had is still saved"));
+  await picture("replace-refused");
+  mode = "ok";
+  await paste(OTHER);
+  await press("Enter");
+  check("a replacement is saved and keeps the model", await until("Test it once to finish") && (await w.js("document.getElementById('ai-model').value")) === "gemini-4-neon");
+  await press("Enter");
+  await until("In use. Key saved ");
+  check("the new key is the one sent", seen.at(-1).key === OTHER);
+
+  await w.js("document.getElementById('ai-remove').focus()");
+  await press("Enter");
+  check("removing asks first, Cancel has the focus", await until("Remove the Gemini key?") && (await at()) === "ai-keep", await at());
+  await picture("remove");
+  await press("Enter");
+  check("Cancel keeps the key", await until("In use. Key saved ") && (await at()) === "ai-remove", await at());
+  // Windows still holds it here, so this is what the search below must not find elsewhere.
+  const kept = execFileSync("cmdkey", ["/list"], { encoding: "latin1" }).includes("EsyPilot-Test/");
+  await press("Enter");
+  await press("Tab");
+  await press("Enter");
+  check("Remove key removes it", await until("No key yet") && (await at()) === "ai-add", await at());
+  check("Credential Manager had it and has it no more", kept && !execFileSync("cmdkey", ["/list"], { encoding: "latin1" }).includes(data.replace(/[\\/:]/g, "-")));
+
+  const dodo = await attach("dodo");
+  const commands = { provider_state: {}, provider_save_key: { key: "x" }, provider_remove_key: {}, provider_set_model: { model: "x" }, provider_test: {}, provider_stop: {}, provider_page: { page: "x" } };
+  const refused = await dodo.js(`Promise.all(Object.entries(${JSON.stringify(commands)}).map(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a).then(() => c + " ALLOWED", (e) => String(e)))).then((r) => r.join(" | "))`);
+  check("Dodo's window can use none of it", refused.split("not allowed").length === 8, refused.slice(0, 160));
+  check("only the main window's own page list opens", (await w.js("window.__TAURI_INTERNALS__.invoke('provider_page', { page: 'https://example.com' }).then(() => 'opened', String)")).includes("does not know"));
+  await collect();
+} catch (e) {
+  check("ran to the end", false, e.stack);
+} finally {
+  app.kill(); // only the process started above
+  server.close();
+  await sleep(2000);
+}
+
+// ---- the search
+const forms = [KEY, OTHER].flatMap((k) => [k, encodeURIComponent(k), JSON.stringify(k).slice(1, -1), ...[0, 1, 2].map((n) => Buffer.from("x".repeat(n) + k).toString("base64").slice(n ? 4 : 0, -4))]);
+const needles = forms.flatMap((f) => [Buffer.from(f), Buffer.from(f, "utf16le")]);
+const found = [], unread = [];
+let files = 0;
+const search = (dir) => {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) { search(p); continue; }
+    try { const b = readFileSync(p); files++; if (needles.some((n) => b.includes(n))) found.push(p); } catch { unread.push(p); }
+  }
+};
+search(data);
+const profile = join(process.env.LOCALAPPDATA, `${JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url))).identifier}.selftest`);
+if (existsSync(profile)) search(profile);
+check("the key is in no file of the app or its browser profile", files > 5 && !found.length && !unread.length, `${files} files, found ${found.join(", ") || "none"}, unreadable ${unread.length}`);
+check("the key never came back to the window", heard.includes('"refused":"key"') && !forms.some((f) => heard.includes(f)), `${heard.length} characters searched`);
+check("the search itself works", needles.some((n) => Buffer.from(`a${KEY}b`).includes(n)) && forms.some((f) => Buffer.from(`zz${KEY}`).toString("base64").includes(f)));
+check("the key went to the provider in its own header only", seen.length > 10 && seen.every((s) => s.key && !forms.some((f) => s.elsewhere.includes(f))), `${seen.length} requests`);
+writeFileSync(join(out, "result.json"), JSON.stringify({ results, pictures }, null, 1));
+const bad = results.filter((r) => !r.ok).length;
+console.log(`${results.length - bad} passed, ${bad} failed`);
+process.exit(bad ? 1 : 0);

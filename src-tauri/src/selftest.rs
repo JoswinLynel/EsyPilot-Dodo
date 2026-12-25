@@ -357,13 +357,17 @@ pub fn run(app: AppHandle, out: PathBuf) {
         let current = serde_json::to_string(&*s.settings.lock().unwrap()).unwrap();
         probe("dodo", &format!("'save_settings', {{ settings: {current} }}"));
         sleep(800);
+        const PROVIDER: [&str; 7] = ["state", "save_key', { key: 'x' }, '", "remove_key", "set_model', { model: 'x' }, '", "test", "stop", "page', { page: 'x' }, '"];
+        PROVIDER.iter().for_each(|c| probe("dodo", &format!("'provider_{c}'")));
+        sleep(800);
+        let provider_refused = results.lock().unwrap().iter().filter(|r| r.contains("provider_") && r.contains("not allowed")).count();
         probe("main", "'app_state'");
         sleep(800);
         app.unlisten(id);
         let got = results.lock().unwrap().join(" | ");
         let dodo_refused = got.contains("dodo") && got.split(" | ").any(|r| r.contains("dodo") && r.contains("refused"));
         let main_allowed = got.split(" | ").any(|r| r.contains("main") && r.contains("allowed"));
-        add!("capabilities_per_window", Some(dodo_refused && main_allowed), got);
+        add!("capabilities_per_window", Some(dodo_refused && provider_refused == PROVIDER.len() && main_allowed), got);
 
         // 5. The agent cursor
         if let Some(c) = &cursor {

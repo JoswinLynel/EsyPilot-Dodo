@@ -4,12 +4,14 @@
 
 ### Milestone 3: cloud AI foundation (in progress)
 
-- Plan approved with D-036 to D-041 ([m3-plan.md](docs/milestones/m3-plan.md)). Nothing here is reachable from the app yet, and no real provider has been contacted.
+- Plan approved with D-036 to D-041 ([m3-plan.md](docs/milestones/m3-plan.md)). No real key has been used with a real provider yet.
 - Step 1: `reqwest` with `rustls` and `ring`; the gateway's internal types with a conversation that can only be added to; the gateway document corrected.
 - Step 2: provider keys in Windows Credential Manager, tied to the address they were saved for. A run with its own data folder uses its own names and cannot reach the person's keys.
 - Step 3: the HTTPS connection: plain http only to this PC, redirects never followed, time limits, streamed replies, at most two retries, and a stop that closes the connection at once.
 - Step 4: the Anthropic adapter, written against samples from the documentation. These guide the work and are not evidence; recordings follow once there is a key.
-- Order changed by the owner: Gemini first, OpenAI second, the others on hold until there are keys. No part of a saved key is ever shown. Step 5's screen is drawn and waits for the owner's OK.
+- Order changed by the owner: Gemini first, OpenAI second, the others on hold until there are keys. No part of a saved key is ever shown.
+- Step 5: the "AI provider" section in Settings, for Gemini: add, check, replace and remove a key, choose a model, test the connection, tokens used this month. OpenAI is listed as not available yet. The sidebar shows the state and opens it. Only the main window can use the new commands. New check `scripts/provider-check.mjs`: every state by keyboard in the real app, and a search for the key in every file and message.
+- Step 6, code only: the Gemini adapter on the Interactions API and the connection test. The recommended model is Gemini Helium, which replaced 3.8 Flash. Live proof follows with the owner's key.
 
 ### After Milestone 2
 

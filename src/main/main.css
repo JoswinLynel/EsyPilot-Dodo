@@ -15,7 +15,6 @@ body { background: linear-gradient(90deg, var(--tint) 0px, var(--tint-soft) 260p
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .title { font: 600 32px/38px var(--display); letter-spacing: -0.02em; }
 .sub { margin-top: 2px; color: var(--text-3); }
-.pill { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text-2); white-space: nowrap; }
 
 /* The field: Dodo's world, the one rich moment on a page */
 .field { position: relative; height: 264px; flex: none; border-radius: 24px; overflow: hidden; background: linear-gradient(180deg, #e6f4de 0%, #fbfdf9 72%); }
@@ -55,3 +54,47 @@ body { background: linear-gradient(90deg, var(--tint) 0px, var(--tint-soft) 260p
 .banner p { flex: 1; }
 .warn .btn, .banner .btn { margin-left: auto; flex: none; }
 .row-actions.stack { flex-direction: column; align-items: flex-end; gap: 8px; }
+
+/* The AI provider card */
+.ai-note { padding: 0 20px 14px; }
+.provider { border-top: 1px solid var(--line); padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
+.provider-head { display: flex; align-items: center; gap: 12px; min-height: 40px; flex-wrap: wrap; }
+.provider-head .row-text { flex: 1 1 260px; }
+.provider-name { font-size: 15px; font-weight: 600; }
+.provider-state { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--text-3); }
+.dot.off { background: rgba(26, 29, 25, 0.28); }
+.label { display: block; margin-bottom: 6px; font-weight: 600; }
+.key-line { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.key-input, .model { height: 40px; border: 1px solid rgba(26, 29, 25, 0.46); border-radius: 12px; background: #ffffff; padding: 0 12px; font: inherit; color: inherit; }
+.key-input { flex: 1 1 280px; min-width: 0; }
+/* Edge adds an eye to password fields that would show the key. */
+.key-input::-ms-reveal { display: none; }
+.key-line .btn { height: 40px; border-radius: 20px; }
+.model { width: 320px; }
+.facts { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; line-height: 18px; }
+.facts dt { color: var(--text-3); }
+.facts dd { margin: 0; color: var(--text-2); }
+.trail { list-style: none; margin: 0; padding: 0; display: flex; font-size: 13px; line-height: 18px; color: var(--text-2); }
+.trail li { position: relative; flex: 0 1 200px; padding-top: 18px; }
+.trail li::before { content: ""; position: absolute; top: 2px; left: 0; width: 8px; height: 8px; border-radius: 4px; background: var(--done); }
+.trail li + li::after { content: ""; position: absolute; top: 5px; right: calc(100% + 4px); width: calc(100% - 16px); height: 2px; background: rgba(39, 107, 63, 0.35); }
+.trail li.no::before { background: var(--careful-dot); }
+.trail li.wait::before { background: #ffffff; box-shadow: inset 0 0 0 2px rgba(26, 29, 25, 0.4); }
+.trail li.no::after, .trail li.wait::after { background: rgba(26, 29, 25, 0.14); }
+.ai .warn { margin: 0; padding: 12px; flex-wrap: wrap; }
+.ai .warn p { flex: 1 1 300px; }
+.ai .warn .btn { background: #ffffff; color: var(--text-1); }
+.ai .warn .btn + .btn { margin-left: 0; }
+.end { margin-left: auto; display: flex; gap: 8px; flex: none; }
+button.side-status { width: 100%; border: 0; text-align: left; }
+button.side-status .icon { margin-left: auto; width: 14px; height: 14px; }
+button.side-status:hover { background: rgba(255, 255, 255, 0.85); }
+.card-title:focus { outline: none; }
+.link { padding: 0; border: 0; background: none; color: var(--moss); text-decoration: underline; text-align: left; }
+.ai .warn .link { color: inherit; }
+.ask .btn { height: 40px; border-radius: 20px; }
+@media (max-width: 1060px) {
+  .ask { width: max-content; padding: 0 22px; }
+  .ask:has(.btn) { padding: 0 8px; }
+  .ask .keys, .ask:has(.btn) .ask-text { display: none; }
+}

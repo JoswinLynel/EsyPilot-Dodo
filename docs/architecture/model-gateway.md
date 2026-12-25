@@ -71,7 +71,9 @@ Keys are never written to SQLite, settings files, logs or local storage, and req
 | Kind | When | Tried again |
 |---|---|---|
 | Key | The key was not accepted | No |
-| No credit | No credit left, or a spending limit reached | No |
+| Account | The key is right, but the provider refuses its account or project | No |
+| No credit | No credit left, or the account's own spending limit reached | No |
+| Limit | A usage quota is used up, which a short wait does not lift | No |
 | Busy | Too many requests, or the provider is overloaded | At most twice |
 | Network, Silent | No connection, a dropped one, or nothing received for 90 seconds | At most twice |
 | Model unavailable, Too long, Cut short | The model is not offered to this account; the conversation or the reply does not fit | No |
@@ -90,7 +92,7 @@ A wait the provider names is kept, up to 30 seconds; for a longer one the person
 
 ## 8. Defaults and recommendations
 
-The model list comes from the provider. EsyPilot marks a recommended model per provider for speed with reliable tool calling; for Anthropic that is Claude Sonnet 5.6 at the time of writing, for OpenAI GPT-6.2 Sol, for Gemini 3.8 Flash. The person's choice always wins.
+The model list comes from the provider. EsyPilot marks a recommended model per provider for speed with reliable tool calling; for Anthropic that is Claude Sonnet 5.6 at the time of writing, for OpenAI GPT-6.2 Sol, for Gemini Helium. The person's choice always wins.
 
 ## 9. Privacy
 

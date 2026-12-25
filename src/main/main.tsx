@@ -3,9 +3,10 @@ import { createRoot } from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import "../styles/pilot.css";
 import "./main.css";
-import { appState, cursorDemo, saveSettings, settingNames, type AppState, type Settings, type Tone } from "../shared/api";
+import { appState, cursorDemo, providerState, saveSettings, settingNames, type AppState, type Provider, type Settings, type Tone } from "../shared/api";
 import { tones } from "../dodo/character";
 import { Character, pack } from "../dodo/view";
+import { ProviderCard, providerStatus } from "./provider";
 
 type Page = "home" | "tasks" | "insights" | "dodo" | "settings" | "help";
 const pages: { id: Page; label: string; icon: string }[] = [
@@ -127,11 +128,18 @@ function App() {
   const [page, setPage] = useState<Page>("home");
   const [state, setState] = useState<AppState | null>(null);
   const [error, setError] = useState("");
+  const [provider, setProvider] = useState<Provider | null>(null);
   useEffect(() => {
     appState().then(setState);
-    const un = listen<AppState>("settings", (e) => setState(e.payload));
-    return () => { un.then((f) => f()); };
+    providerState().then(setProvider);
+    const un = [listen<AppState>("settings", (e) => setState(e.payload)), listen<Provider>("provider", (e) => setProvider(e.payload))];
+    return () => un.forEach((u) => u.then((f) => f()));
   }, []);
+  const openProvider = () => {
+    setPage("settings");
+    requestAnimationFrame(() => document.getElementById("ai")?.focus());
+  };
+  const ai = providerStatus(provider);
   const change = (next: Partial<Settings>) => {
     if (!state) return;
     setError("");
@@ -153,7 +161,9 @@ function App() {
         <span className="side-gap" />
         {nav("help", "Help", "i-help")}
         {nav("settings", "Settings", "i-settings")}
-        <div className="side-status"><span className="dot careful" aria-hidden="true" />No AI provider yet</div>
+        <button className="side-status" onClick={openProvider}>
+          <span className={`dot ${ai.careful ? "careful" : ""}`} aria-hidden="true" />{ai.text}<Icon id="i-next" />
+        </button>
       </nav>
 
       <main className="main">
@@ -179,15 +189,24 @@ function App() {
 
           {page === "home" && s && (
             <>
-              <Head title={greeting()} sub={today()}><span className="pill">AI not set up</span></Head>
+              <Head title={greeting()} sub={today()} />
               <Field tone={s.tone}>
                 <div className="field-text">
                   <h2>Ask once. See every step.</h2>
                   <p>EsyPilot works in your apps while you watch, and asks before anything that can’t be undone.</p>
                 </div>
                 <div className="ask glass">
-                  <span className="ask-text">Tasks start once you choose an AI provider, in the next milestone</span>
-                  <span className="keys" aria-label={`Shortcut ${s.shortcut}`}>{keys(s.shortcut)}</span>
+                  {provider?.ready ? (
+                    <>
+                      <span className="ask-text">Tasks come in the next version</span>
+                      <span className="keys" aria-label={`Shortcut ${s.shortcut}`}>{keys(s.shortcut)}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="ask-text">Set up AI to get started</span>
+                      <button className="btn primary" onClick={openProvider}>{ai.text}</button>
+                    </>
+                  )}
                 </div>
               </Field>
               <section className="card" aria-labelledby="recent">
@@ -228,6 +247,7 @@ function App() {
           {page === "settings" && s && state && (
             <>
               <Head title="Settings" />
+              {provider && <ProviderCard p={provider} set={setProvider} />}
               <div className="grid">
                 <section className="card" aria-label="Dodo"><div className="card-head"><h2 className="card-title">Dodo</h2></div><DodoControls s={s} change={change} /></section>
                 <section className="card" aria-label="Agent cursor">
@@ -286,6 +306,7 @@ function Icons() {
       <symbol id="i-dodo" viewBox="0 0 24 24"><path d="M5 19c0-7 3-13 7-13s7 6 7 13z" /><path d="M10 13h.01M14 13h.01" /></symbol>
       <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01" /></symbol>
       <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5l9 16H3z" /><path d="M12 10v4M12 17v.01" /></symbol>
     </defs></svg>
   );

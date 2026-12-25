@@ -83,10 +83,14 @@ fn error(status: u16, kind: &str) -> Vec<Act> {
 const KEY: &str = "invented-key-abcd";
 
 fn provider(address: &str) -> Provider {
+    provider_of(Service::Anthropic, address)
+}
+
+fn provider_of(service: Service, address: &str) -> Provider {
     let limits = http::Limits { connect: Duration::from_secs(2), silence: Duration::from_millis(400) };
     let mut http = Http::new(address, limits).unwrap();
     http.backoff = Duration::from_millis(10);
-    Provider { service: Service::Anthropic, http, key: Secret::new(KEY.into()).unwrap() }
+    Provider { service, http, key: Secret::new(KEY.into()).unwrap() }
 }
 
 fn conversation() -> Conversation {
@@ -125,7 +129,7 @@ fn a_reply_with_tools_arrives_whole_and_goes_back_unchanged() {
     assert_eq!(r.usage, Usage { input: 625, output: 89, cache_read: 0, cache_write: 600 });
 
     c.reply(&r);
-    c.results(vec![ToolResult { call_id: "toolu_1".into(), content: "yes".into(), is_error: false }, ToolResult { call_id: "toolu_2".into(), content: "no clock".into(), is_error: true }]);
+    c.results(vec![ToolResult { call_id: "toolu_1".into(), name: "check".into(), content: "yes".into(), is_error: false }, ToolResult { call_id: "toolu_2".into(), name: "check".into(), content: "no clock".into(), is_error: true }]);
     send(&p, &c).0.unwrap();
     let bodies: Vec<Value> = s.requests().iter().map(|r| serde_json::from_str(r.split_once("\r\n\r\n").unwrap().1).unwrap()).collect();
     for same in ["model", "system", "tools"] {
@@ -311,4 +315,139 @@ fn the_model_list_is_read_and_a_refused_key_says_so() {
     let e = tauri::async_runtime::block_on(p.models(stop)).unwrap_err();
     assert_eq!(e.kind, Kind::Key);
     assert!(!format!("{e} {e:?}").contains("invented"));
+}
+
+const GEMINI: &str = include_str!("samples/gemini-tools.sse");
+
+fn gemini() -> Conversation {
+    let tool = Tool { name: "look_up".into(), description: "Looks up".into(), schema: serde_json::json!({"type": "object"}) };
+    let mut c = Conversation::new(Service::Gemini, "gemini-helium", "Be brief.", vec![tool]);
+    c.person("Look it up");
+    c
+}
+
+fn sent(s: &Server, i: usize) -> Value {
+    serde_json::from_str(s.requests()[i].split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[test]
+fn gemini_reply_arrives_whole_and_goes_back_unchanged() {
+    let s = serve(vec![ok(GEMINI), ok(GEMINI)]);
+    let p = provider_of(Service::Gemini, &s.address);
+    let mut c = gemini();
+    let (r, seen) = send(&p, &c);
+    let r = r.unwrap();
+    assert_eq!(r.text, "Looking up the café 😀");
+    assert_eq!(seen, [Event::Text("Looking up the caf".into()), Event::Text("é 😀".into())]);
+    assert_eq!(r.calls[0], ToolCall { id: "call_1".into(), name: "look_up".into(), args: Ok(serde_json::json!({"entry": "garden"})) });
+    assert_eq!((r.calls.len(), &r.calls[1].args), (2, &Ok(serde_json::json!({}))));
+    assert_eq!(r.usage, Usage { input: 138, output: 161, cache_read: 30, cache_write: 0 });
+
+    c.reply(&r);
+    c.results(vec![ToolResult { call_id: "call_1".into(), name: "look_up".into(), content: "moss".into(), is_error: false }]);
+    send(&p, &c).0.unwrap();
+    let (first, second) = (sent(&s, 0), sent(&s, 1));
+    for b in [&first, &second] {
+        assert_eq!((&b["store"], &b["stream"], &b["system_instruction"]), (&false.into(), &true.into(), &"Be brief.".into()));
+        assert_eq!(b["tools"][0]["type"], "function");
+        assert_eq!(b["generation_config"]["max_output_tokens"], 1000);
+    }
+    assert_eq!(
+        second["input"],
+        serde_json::json!([
+            first["input"][0],
+            {"type": "thought", "signature": "CiQB/+sig=="},
+            {"type": "model_output", "content": [{"type": "text", "text": "Looking up the café 😀"}]},
+            {"id": "call_1", "signature": "CallSig==", "type": "function_call", "name": "look_up", "arguments": {"entry": "garden"}},
+            {"id": "call_2", "type": "function_call", "name": "look_up", "arguments": {}},
+            {"type": "function_result", "name": "look_up", "call_id": "call_1", "is_error": false, "result": [{"type": "text", "text": "moss"}]},
+        ])
+    );
+    let head = s.requests()[0].clone();
+    assert!(head.starts_with("POST /v1beta/interactions HTTP") && head.contains(&format!("x-goog-api-key: {KEY}")), "{head}");
+}
+
+#[test]
+fn gemini_failures_have_their_own_kind() {
+    // The first two are what Google really answered an invented key on 25 December 2026; the rest follow its error page.
+    let front = r#"{"error":{"code":400,"message":"quotes invented-key-abcd","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"},{"locale":"en-US"}]}}"#;
+    let own = |code: &str| format!(r#"{{"error":{{"code":"{code}","message":"quotes invented-key-abcd"}}}}"#);
+    for (status, body, want, requests) in [
+        (400, front.to_string(), Kind::Key, 1),
+        (400, format!("[{front}]"), Kind::Key, 1),
+        (401, own("authentication"), Kind::Key, 1),
+        (402, own("payment_required"), Kind::NoCredit, 1),
+        (403, own("permission_denied"), Kind::Account, 1),
+        (400, own("failed_precondition"), Kind::Account, 1),
+        (404, own("model_not_found"), Kind::ModelUnavailable, 1),
+        (400, own("invalid_request"), Kind::Rejected, 1),
+        (429, own("quota_exceeded"), Kind::Limit, 1),
+        (429, own("rate_limit_exceeded"), Kind::Busy, 3),
+        (503, own("service_unavailable"), Kind::Busy, 3),
+        (200, String::new(), Kind::Network, 3),
+        (200, format!("data: {{\"event_type\":\"error\",{}\n\n", &own("deadline_exceeded")[1..]), Kind::Busy, 3),
+        (200, format!("data: {{\"event_type\":\"error\",{}\n\n", &own("safety")[1..]), Kind::Declined, 1),
+        (200, GEMINI.replace("requires_action", "incomplete"), Kind::CutShort, 1),
+        (200, GEMINI.replace("requires_action", "completed"), Kind::Unexpected, 1),
+        (200, GEMINI.replace("requires_action", "failed"), Kind::Unexpected, 1),
+        (200, GEMINI.replace(r#"{"index":3,"event_type":"step.stop"}"#, r#"{"event_type":"new"}"#), Kind::Unexpected, 1),
+    ] {
+        let s = serve((0..4).map(|_| if status == 200 { ok(&body) } else { fail(status, "", &body) }).collect());
+        let e = send(&provider_of(Service::Gemini, &s.address), &gemini()).0.unwrap_err();
+        assert_eq!((e.kind, s.requests().len()), (want, requests), "{status} {body}");
+        assert!(!format!("{e} {e:?}").contains("invented"), "the provider's message got out: {e:?}");
+    }
+}
+
+#[test]
+fn gemini_model_list_leaves_out_what_cannot_do_tasks() {
+    let m = |id: &str, name: &str, method: &str| format!(r#"{{"name":"models/{id}","displayName":"{name}","inputTokenLimit":1048576,"outputTokenLimit":65536,"supportedGenerationMethods":["{method}"]}}"#);
+    let list = [
+        m("gemini-helium", "Gemini Helium", "generateContent"),
+        m("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "generateContent"),
+        m("gemini-3.8-flash-tts", "Speech", "generateContent"),
+        m("gemini-nano-banana-3", "Pictures", "generateContent"),
+        m("gemini-live-1", "Live", "bidiGenerateContent"),
+        m("gemini-2.5-flash", "Old", "generateContent"),
+        m("gemini-flash-latest", "Changes by itself", "generateContent"),
+        m("gemma-4-31b-it", "Gemma", "generateContent"),
+        m("gemini-embedding-2", "Embedding", "embedContent"),
+    ];
+    let s = serve(vec![fail(200, "", &format!(r#"{{"models":[{}]}}"#, list.join(",")))]);
+    let (_keep, stop) = watch::channel(false);
+    let models = tauri::async_runtime::block_on(provider_of(Service::Gemini, &s.address).models(stop)).unwrap();
+    assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gemini-helium", "gemini-3.5-flash-lite"]);
+    assert_eq!((models[0].name.as_str(), models[0].context), ("Gemini Helium", Some(1_048_576)));
+}
+
+#[test]
+fn the_connection_test_believes_only_a_tool_that_was_used() {
+    let call = |entry: &str| {
+        let whole = GEMINI.replace("gar", &entry[..3]).replace("den", &entry[3..]);
+        // The sample's second call has no entry and would never count.
+        let (head, tail) = whole.split_once("event: step.start\ndata: {\"index\":3").unwrap_or((&whole, ""));
+        format!("{head}{}", &tail[tail.find("event: interaction.completed").unwrap_or(0)..])
+    };
+    let says = |words: &str| {
+        format!(
+            "data: {{\"index\":0,\"step\":{{\"type\":\"model_output\"}},\"event_type\":\"step.start\"}}\n\ndata: {{\"index\":0,\"delta\":{{\"text\":\"{words}\",\"type\":\"text\"}},\"event_type\":\"step.delta\"}}\n\ndata: {{\"index\":0,\"event_type\":\"step.stop\"}}\n\ndata: {{\"interaction\":{{\"status\":\"completed\",\"usage\":{{\"total_input_tokens\":5}}}},\"event_type\":\"interaction.completed\"}}\n\n"
+        )
+    };
+    use check::Step::*;
+    for (answers, want, error) in [
+        (vec![ok(&call("garden")), ok(&says("moss-4821."))], vec![Answers, UsesTool], None),
+        (vec![ok(&call("garden")), ok(&says("I could not find it"))], vec![Answers], None),
+        (vec![ok(&call("meadow"))], vec![Answers], None),
+        (vec![ok(&says("moss"))], vec![Answers], None),
+        (vec![ok(&call("garden")), fail(402, "", r#"{"error":{"code":"payment_required"}}"#)], vec![Answers], Some(Kind::NoCredit)),
+        (vec![fail(402, "", "")], vec![], Some(Kind::NoCredit)),
+    ] {
+        let n = answers.len();
+        let s = serve(answers);
+        let (_keep, stop) = watch::channel(false);
+        let (mut steps, mut tokens) = (Vec::new(), 0);
+        let r = tauri::async_runtime::block_on(check::probe(&provider_of(Service::Gemini, &s.address), "gemini-helium", "moss-4821", |x| steps.push(x), |u| tokens += u.input, stop));
+        assert_eq!((steps, r.err().map(|e| e.kind), s.requests().len()), (want.clone(), error, n));
+        assert_eq!(tokens > 0, !want.is_empty());
+    }
 }

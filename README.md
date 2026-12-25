@@ -6,7 +6,7 @@ An EsyAI product. Separate from EsyType.
 
 ## Status
 
-**Milestone 2 (Windows automation foundation): approved on 25 December 2026**, with the Outlook spike (step 10) still to do and other items open (see the report). The engine that reads and operates Windows apps is built and tested, but EsyPilot cannot do tasks yet: there is no AI provider until Milestone 3.
+**Milestone 2 (Windows automation foundation): approved on 25 December 2026**, with the Outlook spike (step 10) still to do and other items open (see the report). The engine that reads and operates Windows apps is built and tested, but EsyPilot cannot do tasks yet: Milestone 3 connects the AI provider, and tasks follow in Milestone 4.
 
 | Milestone | State |
 |---|---|

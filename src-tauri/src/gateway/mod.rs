@@ -1,11 +1,14 @@
 //! Cloud AI providers behind one interface (docs/architecture/model-gateway.md, decisions D-036 to D-041). It knows
 //! nothing about `automation`: the agent loop joins the two in Milestone 4.
 mod anthropic;
+pub mod check;
+mod gemini;
 mod http;
 pub mod keys;
 
 use http::Http;
 use keys::Secret;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::future::{poll_fn, Future};
 use std::pin::pin;
@@ -13,22 +16,26 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-/// Providers with a working adapter. One is added only when there is a key to test it with (D-040).
+/// Providers with an adapter. One is offered in the app only when there is a key to test it with (D-040).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Service {
+    #[allow(dead_code)] // built before the owner chose Gemini first; not offered
     Anthropic,
+    Gemini,
 }
 
 impl Service {
     pub fn id(self) -> &'static str {
         match self {
             Service::Anthropic => "anthropic",
+            Service::Gemini => "gemini",
         }
     }
 
     pub fn address(self) -> &'static str {
         match self {
             Service::Anthropic => "https://api.anthropic.com",
+            Service::Gemini => "https://generativelanguage.googleapis.com",
         }
     }
 }
@@ -42,6 +49,7 @@ pub struct Tool {
 
 pub struct ToolResult {
     pub call_id: String,
+    pub name: String,
     pub content: String,
     pub is_error: bool,
 }
@@ -119,7 +127,7 @@ pub struct Reply {
     sealed: Vec<Value>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -127,10 +135,15 @@ pub struct Model {
     pub max_output: Option<u64>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Key,
+    /// The key is known, but its account or project may not be used: billing, verification, or a restriction.
+    Account,
     NoCredit,
+    /// A daily or monthly limit, which waiting a moment does not lift.
+    Limit,
     Busy,
     Network,
     Silent,
@@ -172,6 +185,8 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self.kind {
             Kind::Key => "The provider did not accept this key. Check that it is complete and still active.",
+            Kind::Account => "The provider refused this account or project. Check its billing and its restrictions.",
+            Kind::Limit => "The account has reached its usage limit with the provider for now.",
             Kind::NoCredit => "The provider account has no credit left, or has reached its spending limit.",
             Kind::Busy => "The provider is busy. Try again in a moment.",
             Kind::Network => "EsyPilot could not reach the provider. Check the internet connection.",
@@ -203,11 +218,17 @@ impl Provider {
         Ok(Provider { service, http: Http::new(address, http::LIMITS)?, key })
     }
 
+    /// Gives the key back once it has been checked, to save it.
+    pub fn into_key(self) -> Secret {
+        self.key
+    }
+
     /// The account's models. Uses no tokens, so it is also how a new key is checked.
     pub async fn models(&self, stop: watch::Receiver<bool>) -> Result<Vec<Model>, Error> {
         or_stopped(stop, async {
             match self.service {
                 Service::Anthropic => anthropic::models(&self.http, &self.key).await,
+                Service::Gemini => gemini::models(&self.http, &self.key).await,
             }
         })
         .await
@@ -224,6 +245,7 @@ impl Provider {
             loop {
                 let result = match self.service {
                     Service::Anthropic => anthropic::send(&self.http, &self.key, c, max_output, &mut on).await,
+                    Service::Gemini => gemini::send(&self.http, &self.key, c, max_output, &mut on).await,
                 };
                 match result {
                     Err(e) if tries < RETRIES && e.worth_retrying() => {
@@ -245,6 +267,11 @@ impl Provider {
         }
         result
     }
+}
+
+/// Whether an address is a server on this PC, as tests use.
+pub fn is_this_pc(address: &str) -> bool {
+    http::allowed(address) == Some(true)
 }
 
 /// Runs `work` until it ends or `stop` turns true, whichever is first; the loser is dropped, which closes its
