@@ -15,6 +15,7 @@
 - Step 6, recordings: `esypilot --record-provider gemini <model> <empty folder>` saves real replies for the tests, at most 11 short requests, and searches EsyPilot's own files for the key.
 - The recommended Gemini model is 3.8 Flash again (owner, to keep costs low). `esypilot --check-models gemini` runs the connection test on every model the account lists.
 - Step 6 with real Gemini: 14 of 15 listed models pass; the fifteenth, Argon, was shut down by Google and is no longer listed. Eleven recorded replies from 3.8 Flash are now unit tests. Google's cache reused about 70% of a long conversation. The silence limit is 180 s instead of 90 s, because Gemini sends nothing while it reasons. New `esypilot --find-key`: the search for the key alone, free, nothing sent.
+- Step 10: tokens of replies that are cut short, tried again or fail are now counted too. The card also shows how many tokens were reused at a lower price, and how many replies ended before Google counted them.
 
 ### After Milestone 2
 

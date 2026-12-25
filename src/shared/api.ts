@@ -24,8 +24,12 @@ export type Provider = {
   test: { at: string; key: boolean; answers: boolean; tool: boolean; problem: Problem | null } | null;
   busy: "check" | "test" | "remove" | "model" | null;
   refused: Problem | null;
+  /** Tokens this month; `cached` is the part of `sent` that Google had kept and charges less for. */
   sent: number;
   received: number;
+  cached: number;
+  /** Requests missing from them: they ended before Google said how many tokens they used. */
+  uncounted: number;
 };
 
 export const appState = () => invoke<AppState>("app_state");

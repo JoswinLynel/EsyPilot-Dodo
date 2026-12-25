@@ -15,6 +15,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE provider (service TEXT PRIMARY KEY, saved TEXT NOT NULL, models TEXT NOT NULL, model TEXT NOT NULL, ready INTEGER NOT NULL, test TEXT NOT NULL);
      CREATE TABLE usage (day TEXT NOT NULL, service TEXT NOT NULL, model TEXT NOT NULL, requests INTEGER NOT NULL, sent INTEGER NOT NULL,
        received INTEGER NOT NULL, cached INTEGER NOT NULL, PRIMARY KEY (day, service, model));",
+    // 4: Milestone 3, requests that may be charged although they ended before the provider said how many tokens they used
+    "ALTER TABLE usage ADD COLUMN uncounted INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -75,7 +75,7 @@ Keys are never written to SQLite, settings files, logs or local storage, and req
 | No credit | No credit left, or the account's own spending limit reached | No |
 | Limit | A usage quota is used up, which a short wait does not lift | No |
 | Busy | Too many requests, or the provider is overloaded | At most twice |
-| Network, Silent | No connection, a dropped one, or nothing received for 90 seconds | At most twice |
+| Network, Silent | No connection, a dropped one, or nothing received for 180 seconds | At most twice |
 | Model unavailable, Too long, Cut short | The model is not offered to this account; the conversation or the reply does not fit | No |
 | Declined | The model refused. No other model is tried on its own | No |
 | Rejected, Unexpected | The provider did not accept the request, or answered in a way the adapter does not know | No |
@@ -88,7 +88,7 @@ A wait the provider names is kept, up to 30 seconds; for a longer one the person
 - **Prompt caching.** The system prompt and tool list are identical on every turn of the agent loop. Anthropic caching is turned on with cache markers on that prefix; OpenAI and Gemini cache long identical prefixes implicitly, so the order is kept fixed. This cuts both latency and cost on every turn after the first.
 - **Streaming.** Text streams to the panel; tool calls are handed over only when the whole reply has ended properly (D-038).
 - **Small context.** Pruned snapshots, results trimmed to what the next step needs.
-- **Usage.** Token counts from each response are stored per provider, model and day. Costs are shown only as estimates and only where a price table is maintained; prices change, so they are not hard-coded in the first release.
+- **Usage.** Token counts are stored per provider, model and day. `Provider` reports each request when it ends, so no caller can forget one; a reply that began but ended before the provider counted it is stored as uncounted, not estimated. Costs are shown only as estimates and only where a price table is maintained; prices change, so they are not hard-coded in the first release.
 
 ## 8. Defaults and recommendations
 

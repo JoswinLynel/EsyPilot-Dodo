@@ -25,7 +25,7 @@ let mode = "ok";
 const seen = [];
 const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n";
 const step = (index, s, deltas) => [{ event_type: "step.start", index, step: s }, ...deltas.map((delta) => ({ event_type: "step.delta", index, delta })), { event_type: "step.stop", index }];
-const done = (status) => ({ event_type: "interaction.completed", interaction: { status, usage: { total_input_tokens: 210, total_output_tokens: 12, total_thought_tokens: 30 } } });
+const done = (status, cached = 0) => ({ event_type: "interaction.completed", interaction: { status, usage: { total_input_tokens: 210, total_output_tokens: 12, total_thought_tokens: 30, total_cached_tokens: cached } } });
 const models = ["gemini-3.8-flash|Gemini 3.8 Flash", "gemini-helium|Gemini Helium", "gemini-4-neon|Gemini Neon", "gemini-3.5-flash-lite|Gemini 3.5 Flash-Lite", "gemini-nano-banana-3|Pictures"]
   .map((m) => m.split("|")).map(([id, displayName]) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ["generateContent"] }));
 const server = createServer((req, res) => {
@@ -45,6 +45,12 @@ const server = createServer((req, res) => {
     const input = JSON.parse(body).input, result = input.find((s) => s.type === "function_result");
     res.writeHead(200, { "content-type": "text/event-stream" });
     const says = (text) => sse([...step(0, { type: "model_output" }, [{ type: "text", text }]), done("completed")]);
+    if (mode === "half" || mode === "cut") { // begins, then hangs or loses the connection
+      res.write(sse([{ event_type: "interaction.created" }]).replace("data: [DONE]\n\n", ""));
+      if (mode === "cut") setTimeout(() => req.socket.destroy(), 100);
+      return;
+    }
+    if (mode === "short") return res.end(sse([...step(0, { type: "model_output" }, [{ type: "text", text: "Mo" }]), done("incomplete", 160)]));
     if (mode === "notool") return res.end(says("moss"));
     if (result) return res.end(says(result.result[0].text));
     res.end(sse([...step(0, { type: "thought" }, [{ type: "thought_signature", signature: "sig" }]),
@@ -191,6 +197,25 @@ try {
   check("sidebar: ready", await until("Gemini ready", 100));
   check("tokens are counted", await until("630 tokens sent, 126 received", 100)); // three replies of 210 and 42
   await picture("ready");
+  mode = "half";
+  let asked = seen.length;
+  await press("Enter");
+  while (seen.length < asked + 2) await sleep(50);
+  await sleep(900);
+  await press("Enter");
+  check("a reply stopped halfway is said to be missing from the count", await until("630 tokens sent, 126 received", 3000) && await until("Not included: 1 reply that ended before Google counted it. It may still be charged.", 3000));
+  check("and the earlier result stays", await until("In use. Key saved ", 100) && (await at()) === "ai-test", await at());
+  await picture("stopped-halfway");
+  mode = "cut";
+  await press("Enter");
+  check("each lost try is one more", await until("Not included: 4 replies that ended before Google counted them. They may still be charged.", 20000));
+  mode = "short";
+  await press("Enter");
+  check("a reply cut short by its limit is counted", await until("840 tokens sent (160 of them reused at a lower price), 168 received"));
+  await picture("cut-short");
+  mode = "ok";
+  await press("Enter");
+  check("and the next one adds to it", await until("In use. Key saved ") && await until("1,260 tokens sent (160 of them reused at a lower price), 252 received", 1000));
   await w.js("[...document.querySelectorAll('.nav')].find((n) => n.innerText === 'Home').click()");
   check("home when ready", await until("Tasks come in the next version", 1000));
   await picture("home-ready");

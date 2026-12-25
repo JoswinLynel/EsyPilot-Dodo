@@ -13,6 +13,7 @@ use super::keys::{self, Secret};
 use super::{check, gemini, Conversation, Kind, Model, Provider, Reply, Service, Tool, ToolResult};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::watch;
 use zeroize::Zeroizing;
@@ -55,8 +56,8 @@ fn load(address: &str) -> Result<Secret, String> {
 }
 
 /// With the account's models, which cost nothing to ask for.
-fn connect(address: &str) -> Result<(Provider, Vec<Model>), String> {
-    let p = Provider::new(Service::Gemini, address, load(address)?).map_err(|e| e.to_string())?;
+fn connect(address: &str, used: impl Fn(&str, super::Usage) + Send + Sync + 'static) -> Result<(Provider, Vec<Model>), String> {
+    let p = Provider::new(Service::Gemini, address, load(address)?, used).map_err(|e| e.to_string())?;
     let (_keep, stop) = watch::channel(false);
     let models = tauri::async_runtime::block_on(p.models(stop)).map_err(|e| e.to_string())?;
     Ok((p, models))
@@ -66,17 +67,19 @@ fn go_models(args: &[String], address: &str) -> Result<(), String> {
     if args != [Service::Gemini.id()] {
         return Err("Usage: esypilot --check-models gemini".into());
     }
-    let (p, models) = connect(address)?;
+    let total = Arc::new(Mutex::new((0, 0)));
+    let sum = total.clone();
+    let (p, models) = connect(address, move |_, u| {
+        let mut t = sum.lock().unwrap();
+        *t = (t.0 + u.input, t.1 + u.output);
+    })?;
     let (_keep, stop) = watch::channel(false);
     let word = format!("fern-{}", std::process::id());
     let mut works = 0;
     for m in &models {
-        let (mut tool, mut sent, mut received) = (false, 0, 0);
-        let used = |u: super::Usage| {
-            sent += u.input;
-            received += u.output;
-        };
-        let r = tauri::async_runtime::block_on(check::probe(&p, &m.id, &word, |s| tool |= s == check::Step::UsesTool, used, stop.clone()));
+        let mut tool = false;
+        let r = tauri::async_runtime::block_on(check::probe(&p, &m.id, &word, |s| tool |= s == check::Step::UsesTool, stop.clone()));
+        let (sent, received) = std::mem::take(&mut *total.lock().unwrap());
         let says = match &r {
             Ok(()) if tool => "works".into(),
             Ok(()) => "answers, but did not use the tool".into(),
@@ -103,11 +106,11 @@ fn go(args: &[String], address: &str, places: &[PathBuf]) -> Result<(), String> 
         return Err("The folder is not empty.".into());
     }
     let key = load(address)?;
-    let (p, models) = connect(address)?;
+    let (p, models) = connect(address, |_, _| {})?;
     if !models.iter().any(|m| m.id == *model) {
         return Err(format!("Your account does not list {model}. It lists: {}", models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")));
     }
-    let refused = Provider::new(Service::Gemini, address, Secret::new("INVENTED-key-for-a-recording".into()).expect("a valid shape")).map_err(|e| e.to_string())?;
+    let refused = Provider::new(Service::Gemini, address, Secret::new("INVENTED-key-for-a-recording".into()).expect("a valid shape"), |_, _| {}).map_err(|e| e.to_string())?;
     let all = tauri::async_runtime::block_on(record(p, refused, model));
     save(dir, &all, &key)?;
     println!("Saved {} replies in {}", all.len(), dir.display());
@@ -180,7 +183,7 @@ pub async fn record(mut p: Provider, mut refused: Provider, model: &str) -> Vec<
 async fn ask(p: &Provider, tap: &Tap, c: &Conversation, max_output: u32, name: &str, all: &mut Vec<Recording>) -> Option<Reply> {
     tap.lock().unwrap().clear();
     let start = Instant::now();
-    let result = gemini::send(&p.http, &p.key, c, max_output, &mut |_| {}).await;
+    let result = gemini::send(&p.http, &p.key, c, max_output, &mut |_| {}, &mut None).await;
     let pieces = std::mem::take(&mut *tap.lock().unwrap());
     let ms = |a: Instant, b: Instant| (b - a).as_millis() as u64;
     let first = pieces.first().map(|x| ms(start, x.0));

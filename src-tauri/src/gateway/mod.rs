@@ -119,6 +119,27 @@ pub struct Usage {
     pub cache_write: u64,
 }
 
+/// Hears what each request used, with the model's id. All zero: a reply had begun, so it may be charged, but it ended
+/// before the provider said how much.
+type Used = Box<dyn Fn(&str, Usage) + Send + Sync>;
+
+/// One request's tokens, reported when dropped, so that no way out skips them: an error, another try, a stop. `None`
+/// while nothing has arrived: Google charges neither for errors nor for a request stopped before its first piece
+/// (aistudio.google.com/docs/billing, 25 December 2026).
+struct Bill<'a> {
+    used: &'a Used,
+    model: &'a str,
+    tokens: Option<Usage>,
+}
+
+impl Drop for Bill<'_> {
+    fn drop(&mut self) {
+        if let Some(u) = self.tokens {
+            (self.used)(self.model, u);
+        }
+    }
+}
+
 /// A whole reply that ended properly.
 #[derive(Debug)]
 pub struct Reply {
@@ -211,12 +232,13 @@ pub struct Provider {
     service: Service,
     http: Http,
     key: Secret,
+    used: Used,
 }
 
 impl Provider {
     /// `address` is the one the key was saved for (`keys::load` checks that).
-    pub fn new(service: Service, address: &str, key: Secret) -> Result<Self, Error> {
-        Ok(Provider { service, http: Http::new(address, http::LIMITS)?, key })
+    pub fn new(service: Service, address: &str, key: Secret, used: impl Fn(&str, Usage) + Send + Sync + 'static) -> Result<Self, Error> {
+        Ok(Provider { service, http: Http::new(address, http::LIMITS)?, key, used: Box::new(used) })
     }
 
     /// Gives the key back once it has been checked, to save it.
@@ -244,9 +266,12 @@ impl Provider {
         let mut tries = 0;
         let result = or_stopped(stop, async {
             loop {
-                let result = match self.service {
-                    Service::Anthropic => anthropic::send(&self.http, &self.key, c, max_output, &mut on).await,
-                    Service::Gemini => gemini::send(&self.http, &self.key, c, max_output, &mut on).await,
+                let result = {
+                    let mut bill = Bill { used: &self.used, model: &c.model, tokens: None };
+                    match self.service {
+                        Service::Anthropic => anthropic::send(&self.http, &self.key, c, max_output, &mut on, &mut bill.tokens).await,
+                        Service::Gemini => gemini::send(&self.http, &self.key, c, max_output, &mut on, &mut bill.tokens).await,
+                    }
                 };
                 match result {
                     Err(e) if tries < RETRIES && e.worth_retrying() => {

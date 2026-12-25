@@ -53,11 +53,13 @@ pub async fn models(http: &Http, key: &Secret) -> Result<Vec<Model>, Error> {
         .collect())
 }
 
-pub async fn send(http: &Http, key: &Secret, c: &Conversation, max_output: u32, on: &mut impl FnMut(Event)) -> Result<Reply, Error> {
+pub async fn send(http: &Http, key: &Secret, c: &Conversation, max_output: u32, on: &mut impl FnMut(Event), used: &mut Option<Usage>) -> Result<Reply, Error> {
     let mut events = http.stream("/v1/messages", headers(key)?, &body(c, max_output), read_error).await?;
     let mut a = Assembly::default();
     while let Some(data) = events.next().await? {
-        if a.feed(&data, on)? {
+        let ended = a.feed(&data, on);
+        *used = Some(a.usage);
+        if ended? {
             // The rest of the connection is empty; reading to its end lets the next turn reuse it.
             let _ = tokio::time::timeout(std::time::Duration::from_millis(200), events.next()).await;
             return a.finish();

@@ -91,7 +91,16 @@ fn provider_of(service: Service, address: &str) -> Provider {
     let limits = http::Limits { connect: Duration::from_secs(2), silence: Duration::from_millis(400) };
     let mut http = Http::new(address, limits).unwrap();
     http.backoff = Duration::from_millis(10);
-    Provider { service, http, key: Secret::new(KEY.into()).unwrap() }
+    Provider { service, http, key: Secret::new(KEY.into()).unwrap(), used: Box::new(|_, _| {}) }
+}
+
+type Bills = Arc<Mutex<Vec<(String, Usage)>>>;
+
+/// Also keeps what each request is said to have used.
+fn billed(service: Service, address: &str) -> (Provider, Bills) {
+    let bills = Bills::default();
+    let b = bills.clone();
+    (Provider { used: Box::new(move |m, u| b.lock().unwrap().push((m.into(), u))), ..provider_of(service, address) }, bills)
 }
 
 fn conversation() -> Conversation {
@@ -244,7 +253,7 @@ fn stopping_closes_the_connection_at_once_and_nothing_follows() {
     let mut acts = ok(TOOLS.split("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}").next().unwrap());
     acts.push(Act::WatchClose);
     let s = serve(vec![acts]);
-    let p = provider(&s.address);
+    let (p, bills) = billed(Service::Anthropic, &s.address);
     let c = conversation();
     let (tx, stop) = watch::channel(false);
     let pressed = Mutex::new(None);
@@ -264,6 +273,8 @@ fn stopping_closes_the_connection_at_once_and_nothing_follows() {
     let pressed = pressed.lock().unwrap().unwrap();
     assert!(pressed.elapsed() < Duration::from_millis(100), "took {:?}", pressed.elapsed());
     assert_eq!((r.unwrap_err().kind, seen), (Kind::Stopped, 2));
+    assert_eq!(bills.lock().unwrap()[0].1.input, 625, "a stopped reply was sent and is counted");
+    assert_eq!(bills.lock().unwrap().len(), 1);
     std::thread::sleep(Duration::from_millis(200));
     let log = s.seen.lock().unwrap();
     let closed = log.iter().find(|s| s.1 == "closed").expect("the connection stayed open").0;
@@ -447,10 +458,11 @@ fn the_connection_test_believes_only_a_tool_that_was_used() {
         let n = answers.len();
         let s = serve(answers);
         let (_keep, stop) = watch::channel(false);
-        let (mut steps, mut tokens) = (Vec::new(), 0);
-        let r = tauri::async_runtime::block_on(check::probe(&provider_of(Service::Gemini, &s.address), "gemini-helium", "moss-4821", |x| steps.push(x), |u| tokens += u.input, stop));
+        let mut steps = Vec::new();
+        let (p, bills) = billed(Service::Gemini, &s.address);
+        let r = tauri::async_runtime::block_on(check::probe(&p, "gemini-helium", "moss-4821", |x| steps.push(x), stop));
         assert_eq!((steps, r.err().map(|e| e.kind), s.requests().len()), (want.clone(), error, n));
-        assert_eq!(tokens > 0, !want.is_empty());
+        assert_eq!(bills.lock().unwrap().is_empty(), want.is_empty());
     }
 }
 
@@ -547,4 +559,50 @@ fn recorded_gemini_replies_are_read_right() {
     let s = serve(vec![ok(&one.replace(r#"\"garden\"}"#, r#"\"garden"#))]);
     let r = send(&provider_of(Service::Gemini, &s.address), &gemini()).0.unwrap();
     assert_eq!(r.calls[0].args, Err(r#"{"entry":"garden"#.into()));
+}
+
+/// The month's total is the sum of the real replies, and a request counts exactly when it may be charged.
+#[test]
+fn every_request_that_may_be_charged_is_counted_once() {
+    let run = |answers: Vec<Vec<Act>>| {
+        let s = serve(answers);
+        let (p, bills) = billed(Service::Gemini, &s.address);
+        let _ = send(&p, &gemini());
+        let all = std::mem::take(&mut *bills.lock().unwrap());
+        all
+    };
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    crate::storage::migrate(&db).unwrap();
+    let month = || crate::provider::month(&db, "2026-12-25").unwrap();
+    for body in [
+        recorded!("text.sse"),
+        recorded!("one-tool.sse"),
+        recorded!("one-tool-answer.sse"),
+        recorded!("two-tools.sse"),
+        recorded!("two-tools-answer.sse"),
+        recorded!("too-long.sse"),
+        recorded!("reasoning.sse"),
+        recorded!("long-1.sse"),
+        recorded!("long-2.sse"),
+        recorded!("long-3.sse"),
+    ] {
+        let bills = run(vec![ok(body)]);
+        assert_eq!((bills.len(), bills[0].0.as_str()), (1, "gemini-helium"));
+        crate::provider::count(&db, "2026-12-25", &bills[0].0, bills[0].1).unwrap();
+    }
+    // Added up by hand from summary.json, and 92 and 36 from too-long.sse, which has no line of its own there.
+    let sums = crate::provider::Month { sent: 22_313, received: 1_591, cached: 15_066, uncounted: 0 };
+    assert_eq!(month(), sums);
+
+    // Cut off, then asked again: the lost reply has no count, the second one does.
+    let one = recorded!("one-tool.sse");
+    let bills = run(vec![ok(&one[..900]), ok(one)]);
+    assert_eq!(bills.iter().map(|b| b.1.input).collect::<Vec<_>>(), [0, 103]);
+    crate::provider::count(&db, "2026-12-25", &bills[0].0, bills[0].1).unwrap();
+    assert_eq!(month(), crate::provider::Month { uncounted: 1, ..sums });
+
+    // Never charged: an error, no connection, silence before the first piece.
+    for answers in [vec![fail(400, "", recorded!("refused-key.400.json"))], (0..3).map(|_| fail(503, "", "")).collect(), vec![], (0..3).map(|_| vec![Act::Wait(1500)]).collect()] {
+        assert_eq!(run(answers), []);
+    }
 }

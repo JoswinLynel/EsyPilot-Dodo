@@ -64,11 +64,13 @@ pub async fn models(http: &Http, key: &Secret) -> Result<Vec<Model>, Error> {
         .collect())
 }
 
-pub async fn send(http: &Http, key: &Secret, c: &Conversation, max_output: u32, on: &mut impl FnMut(Event)) -> Result<Reply, Error> {
+pub async fn send(http: &Http, key: &Secret, c: &Conversation, max_output: u32, on: &mut impl FnMut(Event), used: &mut Option<Usage>) -> Result<Reply, Error> {
     let mut events = http.stream("/v1beta/interactions", headers(key)?, &body(c, max_output), read_error).await?;
     let mut a = Assembly::default();
     while let Some(data) = events.next().await? {
-        if a.feed(&data, on)? {
+        let ended = a.feed(&data, on);
+        *used = Some(a.usage);
+        if ended? {
             // One more event says it is done; reading to the end lets the next turn reuse the connection.
             let rest = async { while let Ok(Some(_)) = events.next().await {} };
             let _ = tokio::time::timeout(std::time::Duration::from_millis(200), rest).await;

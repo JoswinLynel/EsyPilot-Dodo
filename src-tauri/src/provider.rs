@@ -2,7 +2,7 @@
 //! through `save_key` once, on its way in; a window can never read it back (D-041).
 use crate::gateway::check::{self, Step};
 use crate::gateway::keys::{self, Secret};
-use crate::gateway::{Kind, Model, Provider, Service, Usage};
+use crate::gateway::{Error, Kind, Model, Provider, Service, Usage};
 use crate::{logs, Shared};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -59,9 +59,18 @@ pub struct View {
     test: Option<Test>,
     busy: Option<&'static str>,
     refused: Option<Kind>,
-    /// Tokens this month.
-    sent: u64,
-    received: u64,
+    #[serde(flatten)]
+    month: Month,
+}
+
+/// What was used this month: tokens, `cached` being the part of `sent` the provider had kept from before, and how many
+/// requests are missing from them because they ended before it counted.
+#[derive(Serialize, Clone, Default, Debug, PartialEq)]
+pub struct Month {
+    pub sent: u64,
+    pub received: u64,
+    pub cached: u64,
+    pub uncounted: u64,
 }
 
 pub fn load(db: &Connection) -> Live {
@@ -104,18 +113,32 @@ fn write(db: &Connection, r: &Row) -> rusqlite::Result<()> {
 }
 
 /// Tokens per day and model, for the card's monthly total and later the Insights page.
-fn count(db: &Connection, day: &str, model: &str, u: Usage) -> rusqlite::Result<()> {
+pub fn count(db: &Connection, day: &str, model: &str, u: Usage) -> rusqlite::Result<()> {
     db.execute(
-        "INSERT INTO usage (day, service, model, requests, sent, received, cached) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)
-         ON CONFLICT DO UPDATE SET requests = requests + 1, sent = sent + excluded.sent, received = received + excluded.received, cached = cached + excluded.cached",
-        params![day, SERVICE.id(), model, u.input as i64, u.output as i64, u.cache_read as i64],
+        "INSERT INTO usage (day, service, model, requests, sent, received, cached, uncounted) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)
+         ON CONFLICT DO UPDATE SET requests = requests + 1, sent = sent + excluded.sent, received = received + excluded.received, cached = cached + excluded.cached,
+           uncounted = uncounted + excluded.uncounted",
+        params![day, SERVICE.id(), model, u.input as i64, u.output as i64, u.cache_read as i64, u == Usage::default()],
     )?;
     Ok(())
 }
 
-fn month(db: &Connection, day: &str) -> rusqlite::Result<(u64, u64)> {
-    db.query_row("SELECT COALESCE(SUM(sent), 0), COALESCE(SUM(received), 0) FROM usage WHERE service = ?1 AND day LIKE ?2", params![SERVICE.id(), format!("{}%", &day[..8])], |r| {
-        Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))
+pub fn month(db: &Connection, day: &str) -> rusqlite::Result<Month> {
+    let sql = "SELECT TOTAL(sent), TOTAL(received), TOTAL(cached), TOTAL(uncounted) FROM usage WHERE service = ?1 AND day LIKE ?2";
+    db.query_row(sql, params![SERVICE.id(), format!("{}%", &day[..8])], |r| {
+        let n = |i| r.get::<_, f64>(i).map(|n| n as u64);
+        Ok(Month { sent: n(0)?, received: n(1)?, cached: n(2)?, uncounted: n(3)? })
+    })
+}
+
+/// Every request made through it is counted, however it ends.
+/// shortcut: one cut off by EsyPilot itself closing is not, add a row when it starts if that proves common.
+fn connect(app: &AppHandle, address: &str, key: Secret) -> Result<Provider, Error> {
+    let app = app.clone();
+    Provider::new(SERVICE, address, key, move |model, u| {
+        if let Err(e) = count(&app.state::<Shared>().db.lock().unwrap(), &logs::today(), model, u) {
+            warn!("tokens could not be counted: {e}");
+        }
     })
 }
 
@@ -131,7 +154,7 @@ fn test_address(own_data: bool, address: Option<String>) -> Option<String> {
 
 fn view(app: &AppHandle) -> View {
     let s = app.state::<Shared>();
-    let (sent, received) = month(&s.db.lock().unwrap(), &logs::today()).unwrap_or_default();
+    let month = month(&s.db.lock().unwrap(), &logs::today()).unwrap_or_default();
     let live = s.provider.lock().unwrap();
     let row = live.row.as_ref();
     View {
@@ -143,8 +166,7 @@ fn view(app: &AppHandle) -> View {
         test: row.and_then(|r| r.test.clone()),
         busy: live.busy,
         refused: live.refused,
-        sent,
-        received,
+        month,
     }
 }
 
@@ -206,7 +228,7 @@ pub async fn provider_save_key(app: AppHandle, key: String) -> Result<View, Stri
     show(&app);
     let at = address();
     // The provider keeps the key only while it is asked; saving needs it afterwards.
-    let (p, models) = match Provider::new(SERVICE, &at, key) {
+    let (p, models) = match connect(&app, &at, key) {
         Ok(p) => {
             let m = p.models(stop).await;
             (Some(p), m)
@@ -330,18 +352,13 @@ pub async fn provider_test(app: AppHandle) -> Result<View, String> {
             return Err("The key is no longer in Windows Credential Manager. Paste it again with Replace key.".into());
         }
         Ok(Some(key)) => async {
-            let p = Provider::new(SERVICE, &at, key)?;
+            let p = connect(&app, &at, key)?;
             let models = p.models(stop.clone()).await?; // free; also brings new models into the list
             test.key = true;
             if let Some(r) = s.provider.lock().unwrap().row.as_mut() {
                 r.models = models;
             }
             progress(&test);
-            let used = |u| {
-                if let Err(e) = count(&s.db.lock().unwrap(), &logs::today(), &model, u) {
-                    warn!("tokens could not be counted: {e}");
-                }
-            };
             let step = |step| {
                 match step {
                     Step::Answers => test.answers = true,
@@ -349,7 +366,7 @@ pub async fn provider_test(app: AppHandle) -> Result<View, String> {
                 }
                 progress(&test);
             };
-            check::probe(&p, &model, &code_word(), step, used, stop).await
+            check::probe(&p, &model, &code_word(), step, stop).await
         }
         .await,
     };
@@ -455,12 +472,21 @@ mod tests {
     #[test]
     fn tokens_add_up_per_month() {
         let db = db();
-        let u = |input, output| Usage { input, output, ..Usage::default() };
-        for (day, x) in [("2026-12-24", u(100, 10)), ("2026-12-25", u(20, 2)), ("2026-12-25", u(3, 1)), ("2026-11-30", u(9000, 900))] {
-            count(&db, day, "gemini-helium", x).unwrap();
+        let u = |input, output, cache_read| Usage { input, output, cache_read, cache_write: 0 };
+        for (day, model, x) in [
+            ("2026-12-24", "gemini-helium", u(100, 10, 60)),
+            ("2026-12-25", "gemini-helium", u(20, 2, 0)),
+            ("2026-12-25", "gemini-3.8-flash", u(3, 1, 0)),
+            ("2026-12-25", "gemini-helium", Usage::default()),
+            ("2026-12-25", "gemini-helium", Usage::default()),
+            ("2026-11-30", "gemini-helium", u(9000, 900, 9)),
+        ] {
+            count(&db, day, model, x).unwrap();
         }
-        assert_eq!(month(&db, "2026-12-31").unwrap(), (123, 13));
-        assert_eq!(month(&db, "2027-01-01").unwrap(), (0, 0));
+        assert_eq!(month(&db, "2026-12-31").unwrap(), Month { sent: 123, received: 13, cached: 60, uncounted: 2 });
+        assert_eq!(month(&db, "2027-01-01").unwrap(), Month::default());
+        let row = "SELECT requests, uncounted FROM usage WHERE day = '2026-12-25' AND model = 'gemini-helium'";
+        assert_eq!(db.query_row(row, [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap(), (3, 2));
     }
 
     #[test]

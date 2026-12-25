@@ -12,6 +12,7 @@ export function providerStatus(p: Provider | null): { text: string; careful: boo
   return { text: problem === "no_credit" ? "Gemini out of credits" : problem === "limit" ? "Gemini at its limit" : "Gemini not reachable", careful: true };
 }
 
+const number = (n: number) => n.toLocaleString("en-GB");
 const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00`);
 const longDay = (iso: string) => {
   const d = day(iso);
@@ -181,10 +182,13 @@ export function ProviderCard({ p, set }: { p: Provider; set: (p: Provider) => vo
             </ul>
             {tested && !problem && <Warn>This model answers but did not use the test tool, which EsyPilot needs to work in your apps. Choose another model and test again.</Warn>}
             {!settled && !tested && <p className="small">The test sends two short requests, paid from your credits. They contain nothing of yours.</p>}
-            {(p.ready || p.sent > 0) && (
+            {(p.ready || p.sent > 0 || p.uncounted > 0) && (
               <dl className="facts">
                 <dt>EsyPilot’s use in {new Date().toLocaleDateString("en-GB", { month: "long" })}</dt>
-                <dd className="num">{p.sent.toLocaleString("en-GB")} tokens sent, {p.received.toLocaleString("en-GB")} received</dd>
+                <dd className="num">
+                  {number(p.sent)} tokens sent{p.cached > 0 && ` (${number(p.cached)} of them reused at a lower price)`}, {number(p.received)} received
+                  {p.uncounted > 0 && <><br />Not included: {p.uncounted === 1 ? "1 reply that ended before Google counted it. It" : `${number(p.uncounted)} replies that ended before Google counted them. They`} may still be charged.</>}
+                </dd>
                 <dt>Cost and credits</dt><dd><button type="button" className="link" onClick={() => page("billing")}>See them in Google AI Studio</button></dd>
               </dl>
             )}
