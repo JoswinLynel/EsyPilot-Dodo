@@ -18,6 +18,7 @@ An EsyAI product. Separate from EsyType.
 
 ## Read this first
 
+- [Milestone 3 report](docs/milestones/m3-report.md): the Gemini connection, its test results and measurements, and what is still open.
 - [Milestone 2 report](docs/milestones/m2-report.md): the automation engine, its reviews and test results, and what is still open.
 - [Milestone 1 report](docs/milestones/m1-report.md): what was built, the test results and measurements, and what is still open.
 - [Milestone 0 report](docs/milestones/m0-report.md): what was inspected, what was found, and the decisions that need the owner.

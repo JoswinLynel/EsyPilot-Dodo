@@ -89,14 +89,21 @@ const text = () => w.js("[...document.querySelectorAll('.main, .side')].map((e) 
 const until = async (what, ms = 12000) => { const end = Date.now() + ms; let t; do { t = await text(); if (t.includes(what)) return true; await sleep(60); } while (Date.now() < end); console.log(`waited for "${what}", saw:\n${t}`); return false; };
 const codes = { Tab: 9, Enter: 13, Escape: 27, Space: 32, ArrowDown: 40, ArrowUp: 38 };
 const press = async (key, modifiers = 0) => {
+  if (key === "Enter") await at();
   const k = { key: key === "Space" ? " " : key, code: key, windowsVirtualKeyCode: codes[key], modifiers };
   await w.send("Input.dispatchKeyEvent", { type: "keyDown", ...k, ...(key === "Enter" ? { text: "\r" } : key === "Space" ? { text: " " } : {}) });
   await w.send("Input.dispatchKeyEvent", { type: "keyUp", ...k });
   await sleep(80);
 };
-const at = () => w.js("(() => { const e = document.activeElement; return e.id || e.innerText || e.getAttribute('aria-label') || e.tagName; })()");
+// What has the focus. The app moves it a moment after the words change, and until then nothing has it.
+const at = async () => {
+  for (let i = 0; i < 40 && await w.js("document.activeElement === document.body"); i++) await sleep(50);
+  return w.js("(() => { const e = document.activeElement; return e.id || e.innerText || e.getAttribute('aria-label') || e.tagName; })()");
+};
 const tabTo = async (what) => { for (let i = 0; i < 40; i++) { if ((await at()).trim() === what) return true; await press("Tab"); } return false; };
 const paste = (t) => w.send("Input.insertText", { text: t });
+// EsyPilot's own process, in MB; its windows' processes are measured by measure.ps1.
+const memory = () => Number(execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${app.pid}).PrivateMemorySize64 / 1MB`], { encoding: "utf8" }).trim().replace(",", "."));
 const pictures = [];
 const picture = async (name) => {
   for (const [suffix, width, height] of [["", 1120, 1010], ["-narrow", 844, 1100]]) {
@@ -127,6 +134,8 @@ try {
   await picture("first");
 
   await press("Tab");
+  const lean = memory();
+  check("nothing is sent before a key is given", seen.length === 0, `${seen.length} requests`);
   check("Add key is the next stop", (await at()) === "ai-add", await at());
   await press("Enter");
   check("the key field has the focus", (await at()) === "ai-key", await at());
@@ -197,6 +206,11 @@ try {
   check("sidebar: ready", await until("Gemini ready", 100));
   check("tokens are counted", await until("630 tokens sent, 126 received", 100)); // three replies of 210 and 42
   await picture("ready");
+  await sleep(3000);
+  const open = execFileSync("netstat", ["-ano", "-p", "TCP"], { encoding: "latin1" }).split("\n").filter((l) => l.trim().split(/\s+/).at(-1) === String(app.pid) && !/ (LISTENING|TIME_WAIT) /.test(l));
+  check("no connection stays open when idle", open.length === 0, open.join(" ").trim());
+  const used = memory();
+  check("no more than 5 MB more once the provider has been used", used - lean <= 5, `${lean.toFixed(1)} MB before, ${used.toFixed(1)} MB after`);
   mode = "half";
   let asked = seen.length;
   await press("Enter");
@@ -221,6 +235,7 @@ try {
   await picture("home-ready");
   await w.js("document.querySelector('.side-status').click()");
   await until("Google Gemini");
+  for (let i = 0; i < 40 && (await at()) !== "ai"; i++) await sleep(50);
   await w.js("document.getElementById('ai-test').focus()");
 
   mode = "nocredit";
