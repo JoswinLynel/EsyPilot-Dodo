@@ -78,7 +78,7 @@ fn browser_dir() -> std::path::PathBuf {
 
 /// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
 /// never writes a database, a permission or a log into the person's own folder.
-const TEST_MODES: [&str; 4] = ["--self-test", "--automation-test", "--interrupt-test", "--mouse-check"];
+const TEST_MODES: [&str; 5] = ["--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test"];
 
 /// Why `test` cannot be a test's data folder, if it cannot: unset, not a full path, or the person's own folder, inside
 /// it or holding it.
@@ -366,6 +366,9 @@ fn create_tray(app: &AppHandle, dodo_on: bool) -> tauri::Result<()> {
 }
 
 pub fn on_shortcut(app: &AppHandle, state: ShortcutState) {
+    if automation::front::shortcut(state) {
+        return; // the window experiment is running
+    }
     let s = app.state::<Shared>();
     match state {
         ShortcutState::Pressed => {
@@ -479,6 +482,7 @@ fn main() {
     let automation_test = args.iter().position(|a| a == "--automation-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let interrupt_test = args.iter().position(|a| a == "--interrupt-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let mouse_check = args.iter().position(|a| a == "--mouse-check").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let front_test = args.iter().position(|a| a == "--front-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
     let provider = provider::load(&db);
@@ -529,6 +533,8 @@ fn main() {
                 automation::suite::interrupt(h, out);
             } else if let Some(out) = mouse_check.clone() {
                 automation::suite::mouse_check(h, out);
+            } else if let Some(out) = front_test.clone() {
+                automation::front::run(h, out);
             }
             info!("ready");
             Ok(())

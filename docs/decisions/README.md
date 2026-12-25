@@ -38,13 +38,21 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-032 | File tools find and open only, until folder grants have screens | Accepted (owner, 20 Dec) |
 | D-033 | Any input that is not EsyPilot's own stops automation; a heartbeat proves the hooks | Accepted (owner, with Milestone 2, 25 Dec) |
 | D-034 | Raw Input watches the person's devices beside the hooks; Esc twice uses it | Accepted (owner, with Milestone 2, 25 Dec) |
-| D-035 | EsyPilot never borrows the real mouse pointer without the person's OK | Rule from the owner (21 Dec); how to ask is decided in Milestone 4 |
+| D-035 | EsyPilot never borrows the real mouse pointer without the person's OK | Rule from the owner (21 Dec); how to ask: D-045 |
 | D-036 | Four provider adapters: OpenAI through Responses, Gemini through Interactions | Accepted (owner, 25 Dec) |
 | D-037 | EsyPilot keeps the conversation and asks providers not to store it | Accepted (owner, 25 Dec) |
 | D-038 | Tools are handed over only after the whole reply has ended properly | Accepted (owner, 25 Dec) |
 | D-039 | `reqwest` with `rustls` and `ring` for provider connections | Accepted (owner, 25 Dec) |
 | D-040 | An adapter without a key to test it is not built or offered | Accepted (owner, 25 Dec) |
 | D-041 | A key enters through the main window once and never comes out | Accepted (owner, 25 Dec) |
+| D-042 | EsyPilot brings a window to the front only in ways Windows permits | Accepted (owner, 25 Dec) |
+| D-043 | Each task has a limit: 300,000 tokens sent, 20,000 received, 40 steps, 10 minutes of work | Accepted (owner, 25 Dec) |
+| D-044 | The model sees 20 tools | Accepted (owner, 25 Dec) |
+| D-045 | The real mouse pointer is borrowed only after asking, every time | Accepted (owner, 25 Dec) |
+| D-046 | Permission for an app is once, always or no, and belongs to the provider named on the card | Accepted (owner, 25 Dec) |
+| D-047 | Risky steps are approved by click or key only | Accepted (owner, 25 Dec) |
+| D-048 | Attachments move to Milestone 5 | Accepted (owner, 25 Dec) |
+| D-049 | A task keeps its request, steps, approvals and timings for 30 days, and nothing else | Accepted (owner, 25 Dec) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -244,3 +252,35 @@ Owner, later the same day: they have a Gemini key with prepaid credits and will 
 ## D-041 A key goes in once and never comes out (owner, 25 Dec 2026)
 
 Choice: the key is pasted into the main window, crosses to Rust in one command and is stored in Credential Manager; nothing of it comes back. (The plan first showed its last four characters; the owner then asked that keys never appear in the logs or the UI, so the window learns only that a key is saved, and since when.) Alternative: Windows' credential dialog (the key never touches our window, but it cannot explain the steps).
+
+## D-042 EsyPilot brings a window to the front only in ways Windows permits (owner, 25 Dec 2026)
+
+Choice: only documented ways that Windows permits; if Windows refuses, nothing is typed and the person is asked for one click. Alternatives: attaching to another program's input, invented key presses, or changing Windows' setting (all bypass a Windows protection). See the [Milestone 4 plan](../milestones/m4-plan.md#4-first-bringing-the-right-app-to-the-front).
+
+## D-043 Each task has a limit: 300,000 tokens sent, 20,000 received, 40 steps, 10 minutes of work (owner, 25 Dec 2026)
+
+Choice: at a limit EsyPilot stops and asks whether to go on with one more allowance. Counted in tokens, because prices change. Alternative: a lower limit (cheaper, but interrupts longer tasks).
+
+## D-044 The model sees 20 tools (owner, 25 Dec 2026)
+
+Choice: the 26 designed tools are merged into 20, because Google advises at most 10 to 20 at once. Alternative: all 26.
+
+## D-045 The real mouse pointer is borrowed only after asking, every time (owner, 25 Dec 2026)
+
+Choice: settles what D-035 left open. Alternative: remember the answer for each app (fewer questions, less control).
+
+## D-046 Permission for an app is once, always or no, and belongs to the provider named on the card (owner, 25 Dec 2026)
+
+Choice: the card says that text in the app's window will be sent to that provider; changing provider asks again. Alternative: one yes for all apps.
+
+## D-047 Risky steps are approved by click or key only (owner, 25 Dec 2026)
+
+Choice: no approval by voice until voice has proved itself. Alternative: the exact phrase on the card, spoken while the keys are held (the Milestone 0 design).
+
+## D-048 Attachments move to Milestone 5 (owner, 25 Dec 2026)
+
+Choice: nothing uses them before Outlook. Alternative: build them now.
+
+## D-049 A task keeps its request, steps, approvals and timings for 30 days, and nothing else (owner, 25 Dec 2026)
+
+Choice: no window text and no conversation on disk. Alternative: whole conversations now, for the history page of Milestone 6.

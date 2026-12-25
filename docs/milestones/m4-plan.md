@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **waiting for the owner's approval** (written 25 December 2026). No Milestone 4 code is written before that.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; step 1 is under way.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -66,6 +66,11 @@ One database migration (the fifth): `tasks`, `task_steps`, `audit_log`, and the 
 4. No tricks: no attaching to another program's input, no invented key presses to win the right, no change to the Windows setting. They bypass a Windows protection, which the owner has ruled out.
 
 **The experiment (step 1)** records the time limit, the front program and the result in four cases, 20 tries each: straight after the shortcut, straight after Send, at a second change within the same task, and with no input at all. The result decides how often point 3 will be seen. If that is often, I come back to the owner before building further.
+
+**Progress, 25 December 2026.** The experiment is built (`scripts/front-test.ps1`) and rehearsed four times with nobody at the PC; the first run stopped at once, because its own window did not load. The owner's run is still to come, so the real shortcut and Send button are **not tested yet**. Rehearsed so far:
+- With no input anywhere since the test began, Windows allowed every change.
+- After a helper program pressed one key in another program's window, Windows refused all 8 tries, up to 13 s later. This reproduces the refusal. It fits the earlier failures but does not prove that they had the same cause.
+- UI Automation's own "set focus" still brought the window forward. Windows' record of the last input was reset at that moment, so it appears to count as input. EsyPilot has set the focus this way before typing since Milestone 2. Whether point 4 above allows it is the owner's decision, after their run.
 
 `apps_focus_window` keeps its rule and is reported as failing for as long as it fails. The real cases get their own tests beside it.
 
@@ -202,7 +207,7 @@ Until step 7 the engine can be reached only from test modes (D-030). Designs (st
 - Idle CPU and memory do not rise beyond the usual spread. The memory-saving drawing mode (D-029) is measured again and decided.
 - Milestones 1 to 3 give the same results as before. `apps_focus_window` is reported as it is.
 
-## 12. Decisions for the owner
+## 12. Decisions, accepted with the plan
 
 | | Recommendation | Alternative |
 |---|---|---|

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Milestone 4: the assistant (under way)
+
+- Plan approved with D-042 to D-049 ([m4-plan.md](docs/milestones/m4-plan.md)).
+- Step 1, under way: an experiment that shows when Windows lets EsyPilot bring a window to the front (`scripts/front-test.ps1`). The refusal is reproduced; the owner's run is still to come.
+
 ### Milestone 3: cloud AI foundation (approved 25 December 2026 with Gemini only; OpenAI still to do)
 
 - Plan approved with D-036 to D-041 ([m3-plan.md](docs/milestones/m3-plan.md)).

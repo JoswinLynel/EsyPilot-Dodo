@@ -3,6 +3,7 @@
 pub mod diagnose;
 pub mod files;
 pub mod fixture;
+pub mod front;
 pub mod input;
 pub mod inspect;
 pub mod ocr;
