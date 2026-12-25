@@ -10,6 +10,9 @@ pub struct Permits {
     pub apps: Vec<String>,
     /// Folders and whether EsyPilot may change things in them.
     pub folders: Vec<(PathBuf, bool)>,
+    /// The person lets EsyPilot borrow the real mouse pointer for a click (D-035). Never stored; nothing sets it but the
+    /// automation test until the person can be asked (Milestone 4).
+    pub pointer: bool,
 }
 
 fn now_ms() -> i64 {
@@ -30,7 +33,7 @@ impl Permits {
         let folders = c.prepare("SELECT path, can_change FROM folder_grants")
             .and_then(|mut s| s.query_map([], |r| Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?)))?.collect())
             .unwrap_or_default();
-        Permits { apps, folders }
+        Permits { apps, folders, pointer: false }
     }
 
     /// The program path's file name is granted.
@@ -57,6 +60,7 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         crate::storage::migrate(&c).unwrap();
         assert!(!Permits::load(&c).app("C:\\Windows\\notepad.exe"), "nothing granted");
+        assert!(!Permits::load(&c).pointer, "the real pointer is the person's");
         grant_app(&c, "Fixture.EXE").unwrap();
         let root = std::env::temp_dir().join(format!("esypilot-permits-{}", std::process::id()));
         let inside = root.join("granted");

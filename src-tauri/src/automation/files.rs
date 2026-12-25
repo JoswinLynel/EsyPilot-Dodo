@@ -177,7 +177,7 @@ mod tests {
             std::fs::write(p, "x").unwrap();
         }
         let junction = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(root.join("link")).arg(&outside).output().map(|o| o.status.success()).unwrap_or(false);
-        let p = Permits { apps: vec![], folders: vec![(root.clone(), false)] };
+        let p = Permits { apps: vec![], folders: vec![(root.clone(), false)], pointer: false };
         let s = search(&p, &root, "REPORT", 50).unwrap();
         let mut names: Vec<String> = s.found.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         names.sort();

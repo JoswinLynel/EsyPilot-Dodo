@@ -38,6 +38,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-032 | File tools find and open only, until folder grants have screens | Accepted (owner, 20 Dec) |
 | D-033 | Any input that is not EsyPilot's own stops automation; a heartbeat proves the hooks | Accepted (owner, with Milestone 2, 25 Dec) |
 | D-034 | Raw Input watches the person's devices beside the hooks; Esc twice uses it | Accepted (owner, with Milestone 2, 25 Dec) |
+| D-035 | EsyPilot never borrows the real mouse pointer without the person's OK | Rule from the owner (21 Dec); how to ask is decided in Milestone 4 |
 
 ## D-001 One Rust core process; windows are views
 
@@ -205,3 +206,9 @@ Measured on 21 Dec 2026 (M2 report, sixth review): Raw Input does not stand in f
 Corrected on 25 Dec 2026 after the owner's mouse check (M2 report, sixth review): the events without a device are the built-in touchpad's after all, as Microsoft documents. The device taken for an external mouse is the touchpad itself, and no external mouse has been connected. The mouse hook missed none of the person's input in any recording; Raw Input reported the same moves, at most 85 ms later.
 
 Changed on 25 Dec 2026 (owner: "Build the change"; M2 report, after the sixth review): a Raw Input pointer event with no device and no EsyPilot tag now stops automation, under D-033's rule. So Raw Input does stand in for the mouse hook, including when another program's mouse hook hides the movement. If the hook also sees the event, its more exact reason is the one given. Untagged key events without a device still rely on the keyboard hook.
+
+## D-035 EsyPilot never borrows the real mouse pointer without the person's OK (owner, 21 and 25 Dec 2026)
+
+Choice: the owner's rule is "its own pointer, keep my mouse free". Buttons, text, switches, lists and menus already work through UI Automation or messages to the control, without the pointer. The last resort, a real click for a control that offers neither, has to move the real pointer for a moment. It is now refused before anything is touched, with the reason, unless the person has allowed it. Nothing stores or gives that permission yet: only the automation test sets it, for its own window.
+
+Alternatives: keep borrowing the pointer and put it back (what Milestone 2 did; it takes the mouse without asking); remove real clicks (some controls could then never be pressed); post click messages to the window (no pointer needed, but many modern apps ignore them, so it could look like a click and do nothing). Consequence: until the person can be asked (Milestone 4), EsyPilot cannot press a control that only a real click reaches, and says so. Open for Milestone 4: whether to ask every time or allow it per app.

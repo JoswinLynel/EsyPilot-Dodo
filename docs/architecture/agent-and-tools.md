@@ -77,7 +77,7 @@ The model can only produce JSON that names a registered tool; anything else is r
 | Apps | `find_application`, `list_installed_applications`, `find_running_applications`, `launch_application`, `focus_window` | Read / Reversible |
 | Windows | `find_window`, `inspect_window` (pruned snapshot), `get_focused_control`, `read_text` | Read |
 | Controls | `focus_control`, `set_text`, `invoke_control`, `toggle_control`, `select_item`, `expand_collapse`, `navigate_menu` | Reversible, raised by target (see below) |
-| Input | `type_text`, `press_keys`, `click_at` (fallback, see automation strategy) | Reversible, raised by target |
+| Input | `type_text`, `press_keys`, `click_at` (fallback, see automation strategy) | Reversible, raised by target; `click_at` also needs the person's OK to borrow the mouse pointer (D-035) |
 | Files | `search_files`, `recent_files`, `open_file`, `copy_file`, `move_file`, `rename_file` | Read / Reversible; overwrite or outside permitted folders is Consequential |
 | Outlook | `outlook.status`, `outlook.new_draft`, `outlook.resolve_recipient`, `outlook.fill_draft`, `outlook.read_draft`, `outlook.send` | Read / Reversible; `send` is Consequential |
 | Agent | `update_plan`, `ask_person` (clarification with choices), `request_upload`, `finish` | none |

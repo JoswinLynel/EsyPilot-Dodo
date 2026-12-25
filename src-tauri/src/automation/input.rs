@@ -2,7 +2,8 @@
 //! click EsyPilot sends is tagged and checked by the gate in `keyhook` at the moment Windows delivers it: it reaches
 //! the app only while the target window is still in front (and, for typing, the same control has the focus), and
 //! everything stops the moment that changes or the person presses a key or clicks. Text is never put on the clipboard.
-//! A click moves the real pointer, because Windows has no reliable alternative, and puts it back afterwards.
+//! A click moves the real pointer, because Windows has no reliable alternative, and puts it back afterwards. The pointer
+//! is the person's, so a click is refused unless they have allowed it (D-035).
 use super::error::ToolError;
 use super::permits::Permits;
 use super::snapshot::{self, Selector};
@@ -369,8 +370,11 @@ pub fn press_keys(permits: &Permits, sel: &Selector, chord: &str) -> Result<Done
 }
 
 /// Clicks the middle of the element with the real pointer, then puts the pointer back where it was. Returns whether
-/// the pointer is back exactly.
+/// the pointer is back exactly. Refused, before anything is touched, unless the person lets EsyPilot borrow the pointer.
 pub fn click(permits: &Permits, sel: &Selector) -> Result<(Done, bool), ToolError> {
+    if !permits.pointer {
+        return Err(ToolError::Denied("this needs a real click, which would borrow your mouse pointer for a moment, so it needs your OK first".into()));
+    }
     let r = prepare(permits, sel, Kind::Click, false)?;
     let window = wins::hwnd(sel.hwnd);
     guard(window, PERSON.load(Ordering::Relaxed), 0)?;

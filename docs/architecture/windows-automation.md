@@ -51,7 +51,7 @@ The engine reports which tier each step used, so weak apps show up in diagnostic
 ## 5. The person's own input
 
 - A low-level keyboard and mouse hook notices input that did not come from EsyPilot (the injected flag is not set). In "drive" mode, the person's own input pauses the agent, as Freefall does; in normal mode it pauses only when it lands in the window being automated.
-- Mouse fallback moves the real pointer, because Windows has no reliable way to click without it. The engine says so in the step log, and returns the pointer to where it was. That is the only time the Windows pointer moves; the secondary cursor is a separate window.
+- Mouse fallback moves the real pointer, because Windows has no reliable way to click without it. The engine says so in the step log, and returns the pointer to where it was. That is the only time the Windows pointer moves; the secondary cursor is a separate window. It needs the person's OK, and is refused without it (D-035).
 
 ## 6. Limits to state plainly
 

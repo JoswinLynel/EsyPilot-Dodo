@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### After Milestone 2
+
+- A real click, the last resort for controls nothing else can press, no longer borrows the person's mouse pointer without their OK: it is refused before anything is touched (D-035). New check `mouse_click_refused_without_the_persons_ok`.
+
 ### Milestone 2: Windows automation foundation (approved 25 December 2026; step 10, Outlook, still to do)
 
 - Plan approved with D-030 to D-032 ([m2-plan.md](docs/milestones/m2-plan.md)).

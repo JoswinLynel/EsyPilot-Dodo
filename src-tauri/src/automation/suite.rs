@@ -636,12 +636,25 @@ pub fn run(app: AppHandle, out: PathBuf) {
                             add!("mouse_moves_swallowed_by_another_hook_stop_typing", Some(good == 3), format!("{good} of 3 trials; {}", lines.join("; ")));
                         }
                         let before = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
-                        let c = input::click(&permits, &sel(&sa, "apply"));
+                        // The pointer is the person's (D-035): without their OK a click is refused and nothing is touched.
+                        let pointer = || {
+                            let mut p = ::windows::Win32::Foundation::POINT::default();
+                            unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.map(|_| (p.x, p.y)).ok()
+                        };
+                        let p0 = pointer();
+                        let refused = input::click(&permits, &sel(&sa, "apply"));
+                        let p1 = pointer();
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        let still = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
+                        add!("mouse_click_refused_without_the_persons_ok", Some(matches!(refused, Err(ToolError::Denied(ref m)) if m.contains("mouse pointer")) && p0.is_some() && p0 == p1 && still == before),
+                            format!("{refused:?}; pointer {p0:?} then {p1:?}; status {before:?} then {still:?}"));
+                        let lent = permits::Permits { pointer: true, ..permits.clone() };
+                        let c = input::click(&lent, &sel(&sa, "apply"));
                         std::thread::sleep(std::time::Duration::from_millis(300));
                         let after = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         add!("mouse_click_and_pointer_returns", Some(c.as_ref().is_ok_and(|(_, back)| *back) && after != before && after.starts_with("Applied")),
                             format!("{c:?}; status {before:?} then {after:?}"));
-                        let enter_click = input::click(&permits, &sel(&sa, "risk_delete"));
+                        let enter_click = input::click(&lent, &sel(&sa, "risk_delete"));
                         add!("mouse_refuses_consequential", Some(matches!(enter_click, Err(ToolError::Denied(_)))), format!("{enter_click:?}"));
                     }
                     (x, y) => add!("keys_type_unicode_reads_back", Some(false), format!("{:?} {:?}", x.err(), y.err())),
