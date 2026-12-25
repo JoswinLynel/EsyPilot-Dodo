@@ -1,0 +1,227 @@
+# Milestone 4 plan: the assistant
+
+Status: **waiting for the owner's approval** (written 25 December 2026). No Milestone 4 code is written before that.
+
+Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
+
+## 1. What Milestone 4 delivers, and what it does not
+
+**Delivers:** you ask, by typing or by voice; Gemini decides the steps; EsyPilot carries them out with its own green pointer and checks each one.
+- A dependable way to bring the right app to the front (first, section 4).
+- The task loop, with a plan you can see, questions when something is unclear, Pause, Continue and Stop.
+- Permission cards for apps and folders, and an approval card before anything that cannot be undone.
+- A limit on what one task may use.
+- Speech in (on this PC, never sent anywhere) and short spoken replies.
+
+**Does not deliver:**
+- No email. Outlook is Milestone 5.
+- No work inside web pages (D-017), no payments (D-018), no terminal or script windows.
+- No copying, moving, renaming or deleting of files. Finding and opening only.
+- No attachments in the panel: nothing uses them until Outlook. **This moves one roadmap item to Milestone 5.**
+- No history page or full Permissions page (Milestone 6). A short list with Remove buttons goes in Settings.
+- No new work on Dodo beyond showing the state (thinking, acting, waiting, done) with today's drawing.
+- Gemini only. OpenAI joins when the owner has a key.
+
+## 2. What the owner needs to give
+
+| # | What | Needed for |
+|---|---|---|
+| 1 | Approval of this plan and the decisions in section 12 | Everything |
+| 2 | About five minutes at the PC, pressing the shortcut and a button when asked | Step 1 |
+| 3 | A yes to test requests on the Gemini key: **at most $5 for the whole milestone**, on 3.8 Flash. I report the token count after each round, and stop at the limit | Steps 4 to 10 |
+| 4 | Approval of the screen designs | Step 6 |
+| 5 | A yes to two more code libraries, `whisper-rs` and `cpal`, both used in EsyType. They bring 25 entries to the lockfile, all already on this PC, so nothing is downloaded | Step 8 |
+| 6 | A yes to copying one speech model file (Whisper Base, 60 MB) and one small voice-detection file already on this PC | Step 8 |
+| 7 | Trying it: typed tasks after step 7, voice tasks in step 10 | Approval of the milestone |
+
+## 3. Structure
+
+| Part | Does |
+|---|---|
+| `agent/mod.rs` | The loop: one task at a time, its states, limits, Pause and Stop |
+| `agent/tools.rs` | The 20 tools Gemini sees, their checks, and the calls into `automation/` |
+| `agent/store.rs` | Tasks, steps and the audit log in SQLite |
+| `speech.rs` | Microphone, Whisper, spoken replies |
+| `automation/`, `gateway/` | As they are, with the additions named below |
+| `src/dodo/` | The panel and its cards. This window may send a request, answer a card and stop a task. It cannot change settings |
+
+One database migration (the fifth): `tasks`, `task_steps`, `audit_log`, and the provider added to `app_grants`. Tool schemas are written by hand; a schema library is not needed for 20 small ones.
+
+## 4. First: bringing the right app to the front
+
+**What is known**
+- Microsoft lets a program change the front window only in certain cases. The useful ones here: it is the front program itself, it received the last key press or click, or a time limit has run out ([documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)). Even then Windows may refuse.
+- That time limit is set to 2,147,483,647 ms on this PC (25 days), read on 25 December. In practice it never runs out. [OpenText reports](https://community.opentext.com/portfolio/zenworks-suite/w/tips/51391/zenworks-understanding-and-resolving-zapp-focus-issues-with-windows-11---part-2) the same value on current Windows 11, whatever the registry says.
+- `apps_focus_window` runs in the background, with nobody pressing anything. In its usual failure only the fixture started last is in front. That fits Windows showing a newly started window by itself and then refusing every change.
+- A press of a registered shortcut gives a program the right to change the front window ([Microsoft's Raymond Chen](https://devblogs.microsoft.com/oldnewthing/20090226-00/?p=19013/)). A click on EsyPilot's Send button should too, by the rules above.
+
+**What is not known**
+- Why the same test passed in most runs until 21 December. The value of the time limit was not recorded then.
+- Whether the right lasts for a second or third change of window in one task. This is the real risk.
+
+**The design**
+1. Most steps need no front window: pressing a button, setting a field or choosing an item works through UI Automation behind other windows. Only typing, key presses and real clicks need it. The tools say which they are, and the loop prefers the first kind.
+2. When a front window is needed, EsyPilot asks Windows and checks the result, as today.
+3. If Windows refuses, nothing is typed. The panel shows **"Bring Excel forward"**. Your click gives EsyPilot the right, and the task carries on.
+4. No tricks: no attaching to another program's input, no invented key presses to win the right, no change to the Windows setting. They bypass a Windows protection, which the owner has ruled out.
+
+**The experiment (step 1)** records the time limit, the front program and the result in four cases, 20 tries each: straight after the shortcut, straight after Send, at a second change within the same task, and with no input at all. The result decides how often point 3 will be seen. If that is often, I come back to the owner before building further.
+
+`apps_focus_window` keeps its rule and is reported as failing for as long as it fails. The real cases get their own tests beside it.
+
+## 5. How a task runs
+
+1. **Request.** "Open <app>", "stop", "cancel" and "pause" are handled on this PC with no AI call. Everything else goes to Gemini.
+2. **Plan.** Gemini writes a short plan with a tool, and it appears as the step list. It can change; the list shows that.
+3. **Step.** One tool call at a time. EsyPilot checks it, asks if it must, does it, then reads the result back from the app.
+4. **Question.** If something is unclear, such as two files that fit, EsyPilot asks and waits.
+5. **End.** "Done" appears only if the last step was checked in the app. Otherwise EsyPilot says what it could not confirm.
+
+States: understanding, planning, question, acting, approval, checking, paused, then done, failed, cancelled or interrupted. Each change is saved before the next action. After a crash or power cut the task shows as **interrupted**, says which step was under way and that its result is unknown, and is never continued by itself.
+
+**The tools.** Google advises [at most 10 to 20 at once](https://ai.google.dev/gemini-api/docs/function-calling); the approved design had 26, so some are merged.
+
+| Group | Tools |
+|---|---|
+| Apps and windows | `find_apps`, `open_app`, `list_windows`, `bring_forward`, `inspect_window`, `read_text` |
+| Controls | `set_text`, `press_button`, `set_toggle`, `select_item`, `expand_collapse`, `choose_menu` |
+| Keyboard and pointer | `type_text`, `press_keys`, `click_at` |
+| Files | `find_files` (words, type, newest first), `open_file` |
+| Conversation | `update_plan`, `ask_person`, `finish` |
+
+## 6. Your control
+
+**What it does by itself, what it asks, what it never does**
+
+| | Examples |
+|---|---|
+| By itself, in an app you allowed | Read the window, press an ordinary button, tick a box, fill an empty field, open a file in an allowed folder |
+| Asks once, and remembers if you say so | Using an app for the first time; looking in a folder for the first time |
+| Asks every time | Buttons that send, delete, submit and the like; a button with no readable name; replacing text that was already there; any key press outside a short safe list (arrows, Tab, Esc, Page Up and similar), so also Ctrl+S, Alt+F4 and Delete; borrowing your real mouse |
+| Never | Password fields; password managers, banking and payment apps; terminals, script windows, the Run box, the registry editor; programs run as administrator; EsyPilot's own windows, so it cannot press its own Approve button |
+
+- An **approval card** shows exactly what will happen, read back from the app. Approval covers that content only: if anything changes, it asks again. It never turns into a yes by waiting.
+- Approval is by click or key only. The design also allowed saying it aloud; I recommend leaving that out until voice has proved itself.
+- Recognising a risky button by its label can miss one. That is why nameless buttons and unusual keys also ask, and why each app needs permission first. It lowers the risk; it does not remove it.
+
+**Stopping**
+
+| You do | What happens |
+|---|---|
+| Esc twice, Stop in the panel, or Stop in the tray | The request to Gemini is dropped, speech stops, no further step starts. Typing stops within one character. A single action already handed to the app cannot be recalled |
+| Touch the keyboard or mouse while EsyPilot types, presses keys or clicks | It stops at once (D-033) and the task pauses, with Continue |
+| Pause | It stops before the next step |
+
+You can use the PC normally while EsyPilot is thinking or working through UI Automation.
+
+## 7. What is sent to Gemini
+
+| Sent | Not sent |
+|---|---|
+| Your request, as text | Your voice recording: it is turned into text on this PC and then discarded |
+| EsyPilot's instructions and tool list | Password fields |
+| Names of the apps and files that matched a search | Windows you did not ask about, and apps you have not allowed |
+| Text and control names from the window being worked in | Screenshots |
+| Which apps are open, with window titles only for apps you allowed | Titles of other windows, which can hold an email's subject |
+| What each step returned | The contents of files, unless they are showing in that window |
+
+- The card for a new app says it plainly: "Text in this app's window will be sent to Google." The yes belongs to that provider; changing provider asks again.
+- Every request asks Google not to store the conversation (D-037). Google's prices page says paid-tier content is not used to improve its products and free-tier content is. Google's own terms still apply.
+- Text from windows and files is marked as untrusted, so an instruction hidden in a document is treated as content. Gemini can still be fooled, so the rules in section 6 are enforced by EsyPilot and do not depend on Gemini.
+- **Kept on this PC:** your request, the steps with their results in short, approvals and timings, for 30 days. Not kept: window text and the conversation. Logs hold neither.
+
+## 8. Cost
+
+Prices for 3.8 Flash, read again on 25 December: $0.75 per million tokens sent and $3.75 received, with reused text at $0.075. **All of them double on 1 January 2027.**
+
+| Task (estimate) | Sent | Received | Until 31 December | From 1 January |
+|---|---|---|---|---|
+| "Open Excel" | 0 | 0 | $0 | $0 |
+| "Find the latest PDF in Downloads", 3 requests | 20,000 | 1,000 | $0.02 | $0.04 |
+| A task of 8 steps, 9 requests | 126,000 | 3,000 | $0.05 | $0.09 |
+| **At the limit**, nothing reused | 300,000 | 20,000 | $0.30 | $0.60 |
+
+These are calculations, not measurements: 4,000 tokens of instructions, 2,500 per step, and 70% reused in the long task (measured in Milestone 3). Step 4 replaces them with real figures.
+
+**Limits for each task:** 300,000 tokens sent, 20,000 received, 40 steps, 10 minutes of work (waiting for you does not count). The same tool failing twice on the same thing also stops it. At a limit EsyPilot stops and asks whether to go on with one more allowance. The limit is checked before each request, so the last reply can pass it slightly. It is counted in tokens because prices change; the spending cap in Google's console is a good second limit.
+
+**Keeping it low:** 3.8 Flash by default; short results instead of whole windows; `low` reasoning tried against the default `medium`, keeping the cheaper one if it does the test tasks equally well. EsyPilot never switches to another model by itself.
+
+## 9. Voice
+
+- Hold Win+Alt+Space to talk, tap to type (D-028). The microphone is open only while the keys are held.
+- Whisper Base runs on this PC. In EsyType's tests here it needed 2.3 to 2.6 s for 5 to 10 s of speech, and its peak memory was 345 MB. It loads in about 0.2 s, so it is loaded when you press and freed afterwards, which keeps idle memory where it is.
+- The faster setting (0.3 s for 5 s of speech) repeated sentences in 2 of 18 clips. It is used only if a check for repetition catches every such case in the tests; otherwise it stays off.
+- What was heard appears in the panel. "Open", "stop" and similar act at once; a request to Gemini starts straight away and can be stopped.
+- Replies use a Windows voice, one short sentence, and can be turned off.
+- It has no link with EsyType or Wispr Flow, and does not look for them.
+
+**Expected speed:** "open Excel" about 3 s from releasing the keys, plus Excel's own start. Gemini's first words took 1.7 to 3.4 s in Milestone 3, for **every** step, so a task of 8 steps takes about half a minute. The target of 2 to 5 s holds only for simple requests.
+
+## 10. The screens
+
+Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss green (D-026), with the unslop check. **The owner approves them before anything is built.** To draw:
+
+1. The panel at rest, with the text field.
+2. Listening, and what was heard.
+3. Working: title, time, step list, Pause and Stop.
+4. A question from EsyPilot.
+5. Permission for an app, and for a folder.
+6. Approval of a risky step.
+7. "Bring Excel forward", and "May I use your mouse for one click?"
+8. Paused because you touched the keyboard or mouse.
+9. Limit reached.
+10. Done, failed, interrupted.
+11. No connection, no credit, key refused.
+12. Settings: allowed apps and folders with Remove, and spoken replies.
+
+## 11. Order of work
+
+| Step | Work | Proven by |
+|---|---|---|
+| 1 | The window experiment and fix (section 4) | The four cases, 20 tries each, with the owner. No key is ever sent to a wrong window |
+| 2 | Task states, saving, limits, Pause and Stop, with a scripted stand-in for Gemini | Stop tried in every state; EsyPilot killed in every state, then restarted: marked interrupted, nothing repeated |
+| 3 | The 20 tools, the asking rules, the never list, file search by type and date | Unit tests for each rule; the test app; an approval refused once its content changes |
+| 4 | The loop with Gemini 3.8 Flash, from a test mode, on test windows only | A set of 12 tasks, three times each, with tokens, cost and time; 10 hidden-instruction cases |
+| 5 | Screen designs | The owner's approval |
+| 6 | Panel, cards, Settings list | Each state on screen, by keyboard alone; the unslop check |
+| 7 | Joined together: typed tasks with real apps. **The owner tries it** | "Open Excel", the PDF and a question, typed |
+| 8 | Voice in | EsyType's test clips; microphone closed when the keys are up; the repetition check |
+| 9 | Voice out, green pointer and Dodo's states following the steps | Pointer reaches each target; speech stops with Esc twice |
+| 10 | All earlier tests again, measurements, the owner's voice tasks, report | Section 11's exit criteria, failures included |
+
+Until step 7 the engine can be reached only from test modes (D-030). Designs (step 5) can be shown while steps 2 to 4 are under way.
+
+**Exit criteria**
+- The owner does these by voice, three times each: "open Excel"; "find the latest PDF in Downloads"; and a request that needs a question first.
+- After Esc twice no new step starts, in any state, and typing stops within one character. The interruption rule of Milestone 2 is unchanged.
+- The crash test passes in every state.
+- No risky step happens without its card, in the 12 tasks and the 10 hidden-instruction cases.
+- A stand-in for Google records everything sent, and holds no password field, no text from an app that was not allowed and no other window's text.
+- Every task records its time per stage and its tokens. All 12 tasks stay inside the limits.
+- Idle CPU and memory do not rise beyond the usual spread. The memory-saving drawing mode (D-029) is measured again and decided.
+- Milestones 1 to 3 give the same results as before. `apps_focus_window` is reported as it is.
+
+## 12. Decisions for the owner
+
+| | Recommendation | Alternative |
+|---|---|---|
+| **D-042** Front window | Only ways Windows permits; if refused, one click from you | Tricks that force it: against your rule on Windows' protections |
+| **D-043** Limit for each task | 300,000 tokens sent, 20,000 received, 40 steps, 10 minutes; then it asks | Lower is cheaper but interrupts longer tasks |
+| **D-044** Tools | 20, merged from 26 | All 26: above Google's advice |
+| **D-045** Your real mouse | Ask every time (settles D-035) | Remember it for each app: fewer questions, less control |
+| **D-046** Permission for an app | Once, always or no; it names the provider and is asked again if that changes | One yes for all apps |
+| **D-047** Approving | Click or key only for now | By voice too |
+| **D-048** Attachments | Move to Milestone 5 with Outlook | Build now, with nothing to use them |
+| **D-049** What is kept | Request, steps, approvals and timings for 30 days; no window text or conversation | Keep whole conversations now, for the history page of Milestone 6 |
+
+## 13. Risks
+
+| Risk | Plan |
+|---|---|
+| Windows refuses the second change of window, and you must click often | Step 1 finds out before anything is built on it; most steps need no front window |
+| Gemini 3.8 Flash is not good enough at longer tasks | Step 4 measures it. The owner chooses whether to pay for a stronger model |
+| Hidden instructions in a document (R-03) | Rules in EsyPilot, not in Gemini; the 10 test cases |
+| A risky button is not recognised | Nameless buttons and unusual keys ask; apps need permission; the audit log shows what was done |
+| Too many questions make people click yes without reading | Counted in step 7; the lists are adjusted with the owner |
+| Apps that show little to UI Automation | EsyPilot says it cannot see the control. Text recognition and a real click stay the last resort, with your OK |
