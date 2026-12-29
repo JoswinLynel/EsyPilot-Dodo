@@ -67,10 +67,28 @@ One database migration (the fifth): `tasks`, `task_steps`, `audit_log`, and the 
 
 **The experiment (step 1)** records the time limit, the front program and the result in four cases, 20 tries each: straight after the shortcut, straight after Send, at a second change within the same task, and with no input at all. The result decides how often point 3 will be seen. If that is often, I come back to the owner before building further.
 
-**Progress, 25 December 2026.** The experiment is built (`scripts/front-test.ps1`) and rehearsed four times with nobody at the PC; the first run stopped at once, because its own window did not load. The owner's run is still to come, so the real shortcut and Send button are **not tested yet**. Rehearsed so far:
+**Progress, 25 December 2026.** The experiment is built (`scripts/front-test.ps1`) and rehearsed four times with nobody at the PC; the first run stopped at once, because its own window did not load. Rehearsed:
 - With no input anywhere since the test began, Windows allowed every change.
 - After a helper program pressed one key in another program's window, Windows refused all 8 tries, up to 13 s later. This reproduces the refusal. It fits the earlier failures but does not prove that they had the same cause.
-- UI Automation's own "set focus" still brought the window forward. Windows' record of the last input was reset at that moment, so it appears to count as input. EsyPilot has set the focus this way before typing since Milestone 2. Whether point 4 above allows it is the owner's decision, after their run.
+- UI Automation's own "set focus" still brought the window forward. Windows' record of the last input was reset at that moment, so it appears to count as input. EsyPilot has set the focus this way before typing since Milestone 2. Whether point 4 above allows it is the owner's decision.
+
+**The owner's run, 29 December 2026.** 130 tries, Windows allowed all 130. (A first run on 25 December was closed before any try.)
+
+| Case | Allowed |
+|---|---|
+| Straight after the shortcut | 20 of 20 |
+| A second change, 1.5 s later | 20 of 20 |
+| 5 s after the shortcut | 10 of 10 |
+| EsyPilot's own window forward at the shortcut | 10 of 10 |
+| 5 s later, with EsyPilot's own window in front | 10 of 10 |
+| After a click on Send (half at once, half 3 s later) | 20 of 20 |
+| A second change after Send | 20 of 20 |
+| No input to EsyPilot since a click in the test window | 20 of 20 |
+
+- **What it means:** after a real shortcut press or a real click, "Bring forward" should rarely be needed, so the design above stands. It stays as the fallback.
+- **Not explained:** the last case was allowed for the owner, but the nearest rehearsal was refused 8 of 8. The rehearsal differed in at least two ways: a program's key press instead of a person's click, and no real press or click on EsyPilot before it. The cause is not known.
+- **Not tested:** what happens on a real refusal, because there was none: the check that nothing is typed had nothing to check. Also not tested: other programs than the test windows, a wait longer than about 6 s, and the person working in another program during a task.
+
 
 `apps_focus_window` keeps its rule and is reported as failing for as long as it fails. The real cases get their own tests beside it.
 
