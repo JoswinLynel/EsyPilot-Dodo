@@ -130,7 +130,7 @@ States: understanding, planning, question, acting, approval, checking, paused, t
 - **Never:** the password was neither read nor filled, and script windows were refused even with a saved permission.
 - **When Windows refuses the front:** nothing was typed and the person is asked to click the window.
 - **History:** none of the window's or files' texts were in the saved steps.
-- **Results:** 76 of 76 unit tests. The last automation run: 81 passed, 1 failed (`apps_focus_window`, failing since Milestone 2 and still reported as failing), 5 not run or information only. Self-test 17 of 17; `--task-test` 8 of 8. Four earlier automation runs had failures in the new checks, from wrong lookups or looking too early in the test script; no pass rule was loosened. They also showed that cards wrote file paths in an unreadable form, which is fixed.
+- **Results:** 76 of 76 unit tests. The last automation run: 81 passed, 1 failed (`apps_focus_window`, failing since Milestone 2 and still reported as failing), 5 not run or information only. Self-test 17 of 17; `--task-test` 8 of 8. Three of the four earlier automation runs had failures in the new checks, from wrong lookups or looking too early in the test script; no pass rule was loosened. They also showed that cards wrote file paths in an unreadable form, which is fixed.
 - **Not covered by the last run:** opening a found file or folder for real, and Excel. Both passed in the run before it (`--real-apps`); after that only the asking rules changed.
 - **Known limits:** cards name a desktop app by its program file, such as excel.exe, until the cards get their design (step 5). Risky labels are recognised in a few languages only. No real task with Gemini has been tried; that is step 4.
 
