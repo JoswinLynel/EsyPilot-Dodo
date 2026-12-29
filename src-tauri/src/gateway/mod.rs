@@ -191,7 +191,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(kind: Kind, detail: impl Into<String>) -> Self {
+    pub fn new(kind: Kind, detail: impl Into<String>) -> Self {
         Error { kind, detail: detail.into(), after: None, retry: None }
     }
 

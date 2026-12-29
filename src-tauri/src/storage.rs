@@ -17,6 +17,15 @@ const MIGRATIONS: &[&str] = &[
        received INTEGER NOT NULL, cached INTEGER NOT NULL, PRIMARY KEY (day, service, model));",
     // 4: Milestone 3, requests that may be charged although they ended before the provider said how many tokens they used
     "ALTER TABLE usage ADD COLUMN uncounted INTEGER NOT NULL DEFAULT 0;",
+    // 5: Milestone 4, tasks: the request, steps, approvals and timings, kept for 30 days (D-049). No window text and
+    // nothing the model wrote.
+    "CREATE TABLE task (id INTEGER PRIMARY KEY, request TEXT NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+       started_ms INTEGER NOT NULL, changed_ms INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0, received INTEGER NOT NULL DEFAULT 0,
+       steps INTEGER NOT NULL DEFAULT 0, work_ms INTEGER NOT NULL DEFAULT 0, allowances INTEGER NOT NULL DEFAULT 1);
+     CREATE TABLE task_step (task INTEGER NOT NULL, n INTEGER NOT NULL, what TEXT NOT NULL, state TEXT NOT NULL, result TEXT NOT NULL,
+       started_ms INTEGER NOT NULL, ended_ms INTEGER, PRIMARY KEY (task, n));
+     CREATE TABLE task_approval (task INTEGER NOT NULL, what TEXT NOT NULL, yes INTEGER NOT NULL, at_ms INTEGER NOT NULL);
+     CREATE TABLE task_change (task INTEGER NOT NULL, state TEXT NOT NULL, at_ms INTEGER NOT NULL);",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

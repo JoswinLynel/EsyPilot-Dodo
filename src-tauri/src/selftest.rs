@@ -456,6 +456,17 @@ pub fn run(app: AppHandle, out: PathBuf) {
             format!("two presses 120 ms apart: {quick} stop (want 1); 960 ms apart: {slow} stops (want 0); key events the hook saw: {saw} (want 8); all pressed: {}",
                 quick_sent && slow_sent));
 
+        // 6a. Esc twice, pressed in the helper's window, stops a task: a scripted one that waits for an answer (Milestone 4).
+        {
+            use crate::agent::{standin, State};
+            let task = standin::start(s.db.clone(), None, &std::env::temp_dir().join(format!("esypilot-esc-task-{}.txt", std::process::id())));
+            let waiting = task.as_ref().is_some_and(|t| standin::reach(t, State::Question));
+            let sent = press(120);
+            sleep(400);
+            let state = task.map(|t| t.view().state);
+            add!("esc_twice_stops_a_task", if sent { Some(waiting && state == Some(State::Cancelled)) } else { None }, format!("waiting for an answer {waiting}; pressed {sent}; then {state:?}"));
+        }
+
         // 6b. Diagnostic, not counted: Esc twice sent while EsyPilot's own window is in front (open item D-027).
         if bring_main_forward(&app) {
             let seen = crate::keyhook::SEEN.load(Ordering::SeqCst);

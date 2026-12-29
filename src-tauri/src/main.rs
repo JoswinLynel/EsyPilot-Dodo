@@ -3,6 +3,7 @@
 
 #[macro_use]
 mod logs;
+mod agent;
 mod automation;
 mod gateway;
 mod keyhook;
@@ -13,7 +14,7 @@ mod storage;
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use storage::Settings;
 use tauri::menu::CheckMenuItem;
@@ -28,7 +29,7 @@ const HOLD_MS: u64 = 300;
 pub struct Shared {
     pub settings: Mutex<Settings>,
     problem: Mutex<Problem>,
-    pub db: Mutex<rusqlite::Connection>,
+    pub db: Arc<Mutex<rusqlite::Connection>>,
     pub provider: Mutex<provider::Live>, // lock `db` first where both are needed
     pub cursor: Option<overlay::Cursor>,
     dodo_menu: Mutex<Option<CheckMenuItem<Wry>>>,
@@ -78,7 +79,7 @@ fn browser_dir() -> std::path::PathBuf {
 
 /// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
 /// never writes a database, a permission or a log into the person's own folder.
-const TEST_MODES: [&str; 5] = ["--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test"];
+const TEST_MODES: [&str; 7] = ["--task-test", "--task-hold", "--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test"];
 
 /// Why `test` cannot be a test's data folder, if it cannot: unset, not a full path, or the person's own folder, inside
 /// it or holding it.
@@ -399,8 +400,9 @@ pub fn on_shortcut(app: &AppHandle, state: ShortcutState) {
 
 fn on_esc_twice(app: &AppHandle) {
     let s = app.state::<Shared>();
+    let running = agent::stop_current();
     s.esc_twice.fetch_add(1, Ordering::SeqCst);
-    info!("Esc twice: stop requested (no task was running)");
+    info!("Esc twice: stop requested (task running: {running})");
     *s.held.lock().unwrap() = None;
     if let Some(c) = &s.cursor {
         c.hide();
@@ -444,6 +446,12 @@ fn main() {
             eprintln!("EsyPilot test refused: {why}");
             std::process::exit(5); // before anything is written
         }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--task-test") {
+        std::process::exit(agent::standin::kill_test(&args[i + 1..]));
+    }
+    if let Some(i) = args.iter().position(|a| a == "--task-hold") {
+        std::process::exit(agent::standin::hold(&args[i + 1..])); // the program the test above kills
     }
     if let Some(i) = args.iter().position(|a| a == "--inspect") {
         std::process::exit(automation::inspect::run(&args[i + 1..])); // the developer inspector (D-030); starts nothing else
@@ -499,7 +507,7 @@ fn main() {
         .manage(Shared {
             settings: Mutex::new(settings),
             problem: Mutex::new(Problem { reset, kept: kept.map(|k| k.display().to_string()) }),
-            db: Mutex::new(db),
+            db: Arc::new(Mutex::new(db)),
             provider: Mutex::new(provider),
             cursor,
             dodo_menu: Mutex::new(None),
@@ -512,6 +520,12 @@ fn main() {
         })
         .setup(move |app| {
             let h = app.handle().clone();
+            // Here and not earlier: a second EsyPilot has ended by now, so it never marks a running task.
+            match agent::recover(&h.state::<Shared>().db.lock().unwrap()) {
+                Ok(0) => {}
+                Ok(n) => info!("{n} unfinished tasks marked interrupted"),
+                Err(e) => warn!("unfinished tasks could not be marked: {e}"),
+            }
             create_tray(&h, dodo_on)?;
             create_dodo(&h)?;
             match app.global_shortcut().register(shortcut) {

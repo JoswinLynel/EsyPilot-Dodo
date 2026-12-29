@@ -106,6 +106,14 @@ One database migration (the fifth): `tasks`, `task_steps`, `audit_log`, and the 
 
 States: understanding, planning, question, acting, approval, checking, paused, then done, failed, cancelled or interrupted. Each change is saved before the next action. After a crash or power cut the task shows as **interrupted**, says which step was under way and that its result is unknown, and is never continued by itself.
 
+**Progress, 29 December 2026 (step 2).** The engine is in `src-tauri/src/agent/`. The model and the tools plug into it; so far both are a scripted stand-in that only writes lines to a file. Only test modes can start a task.
+- **Saved** in four tables: the request, steps, approvals and changes of state, for 30 days (D-049). The question asked, the answer given, the plan and the closing words are not saved. A step that cannot be saved is not done.
+- **Stop** ended the task in all 7 states with no further step; an action already begun was allowed to finish (30 runs of the engine's tests). Esc pressed twice in another program's window ended a waiting task (self-test, 2 runs, 17 of 17 checks).
+- **Pause** held the next step until Continue. Limits pause the task too, and Continue gives one more allowance. A limit is checked between requests and steps, so the last request can go a little over it.
+- **Killed** in all 7 states and then really restarted: marked interrupted each time, the step under way named as unknown, nothing repeated. Killed 20 more times at odd moments: nothing lost, no action without its saved step. `esypilot.exe --task-test <out.json>` repeats this.
+- **Not tested:** a real power cut; anything with Gemini or a real app.
+- **Left for step 6:** Pause and Stop in the panel and Stop in the tray. The panel must also handle Esc twice itself, because the keyboard watch does not see Esc while an EsyPilot window is in front (D-027).
+
 **The tools.** Google advises [at most 10 to 20 at once](https://ai.google.dev/gemini-api/docs/function-calling); the approved design had 26, so some are merged.
 
 | Group | Tools |
