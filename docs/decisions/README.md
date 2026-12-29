@@ -53,6 +53,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-047 | Risky steps are approved by click or key only | Accepted (owner, 25 Dec) |
 | D-048 | Attachments move to Milestone 5 | Accepted (owner, 25 Dec) |
 | D-049 | A task keeps its request, steps, approvals and timings for 30 days, and nothing else | Accepted (owner, 25 Dec) |
+| D-050 | UI Automation's "set focus" is used only in the window already in front | Accepted (owner, 29 Dec) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -284,3 +285,7 @@ Choice: nothing uses them before Outlook. Alternative: build them now.
 ## D-049 A task keeps its request, steps, approvals and timings for 30 days, and nothing else (owner, 25 Dec 2026)
 
 Choice: no window text and no conversation on disk. Alternative: whole conversations now, for the history page of Milestone 6.
+
+## D-050 UI Automation's "set focus" is used only in the window already in front (owner, 29 Dec 2026)
+
+Choice: EsyPilot first asks Windows to bring the window forward. Only if it is in front does EsyPilot move the focus to the field. If Windows refuses, nothing is typed, no key is pressed and no focus is moved. Reason: "set focus" brought a window forward after Windows had refused, which D-042 rules out. Consequence: "Bring forward" may be needed a little more often. Alternative: keep setting the focus first, as Milestone 2 did.

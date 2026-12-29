@@ -128,9 +128,6 @@ fn prepare(permits: &Permits, sel: &Selector, kind: Kind, focus: bool) -> Result
         if !el.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) {
             return Err(ToolError::Disabled(format!("\"{}\" is disabled", t.name)));
         }
-        if focus {
-            let _ = el.SetFocus();
-        }
         let r = el.CurrentBoundingRectangle()?;
         Ok([r.left, r.top, r.right, r.bottom])
     })?;
@@ -139,9 +136,11 @@ fn prepare(permits: &Permits, sel: &Selector, kind: Kind, focus: bool) -> Result
         return Err(ToolError::ForegroundChanged("the window could not be brought to the front, so nothing was sent".into()));
     }
     if focus {
-        // SetFocus above may have been asked before the window was in front.
         let s = sel.clone();
-        let _ = uia::call(Duration::from_secs(3), move |u| unsafe { snapshot::find_again(u, &s).map(|(e, _)| { let _ = e.SetFocus(); }) });
+        uia::call(Duration::from_secs(3), move |u| unsafe { snapshot::find_again(u, &s).and_then(|(e, _)| match tools::set_focus(&e, s.hwnd) {
+            Err(e @ ToolError::ForegroundChanged(_)) => Err(e),
+            _ => Ok(()), // an element that will not take the focus is noticed before typing
+        }) })?;
     }
     if !keys_released(Duration::from_millis(1500)) {
         return Err(ToolError::PersonActed("a key or mouse button is held down, so nothing was sent".into()));
@@ -150,7 +149,7 @@ fn prepare(permits: &Permits, sel: &Selector, kind: Kind, focus: bool) -> Result
 }
 
 /// The top-level window in front. Windows sometimes reports a control inside it while the focus moves.
-fn front() -> windows::Win32::Foundation::HWND {
+pub fn front() -> windows::Win32::Foundation::HWND {
     use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
     let fg = unsafe { GetForegroundWindow() };
     if fg.0.is_null() { fg } else { unsafe { GetAncestor(fg, GA_ROOT) } }

@@ -257,12 +257,24 @@ fn run_on(u: &IUIAutomation2, permits: &Permits, sel: &Selector, el: &IUIAutomat
     Ok(Done { verified, observed, method, found_by, risk })
 }
 
+/// Moves the keyboard focus to an element, only in the window already in front: UI Automation's "set focus" can bring a
+/// window forward after Windows refused it, which EsyPilot must not do (D-050).
+pub unsafe fn set_focus(el: &IUIAutomationElement, window: isize) -> Result<(), ToolError> {
+    if super::input::front() != wins::hwnd(window) {
+        return Err(ToolError::ForegroundChanged("another window came to the front, so the focus was not moved".into()));
+    }
+    Ok(unsafe { el.SetFocus() }?)
+}
+
 unsafe fn perform(u: &IUIAutomation2, sel: &Selector, el: &IUIAutomationElement, action: Action) -> Result<(bool, String, &'static str), ToolError> {
     unsafe {
         match action {
             Action::Read => Ok((true, text_of(el), "read")),
             Action::Focus => {
-                el.SetFocus()?;
+                if !super::apps::focus_window(wins::hwnd(sel.hwnd)) {
+                    return Err(ToolError::ForegroundChanged("the window could not be brought to the front, so the focus was not moved".into()));
+                }
+                set_focus(el, sel.hwnd)?;
                 let ok = poll(Duration::from_millis(800), || el.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()));
                 Ok((ok, format!("has keyboard focus: {ok}"), "focus"))
             }

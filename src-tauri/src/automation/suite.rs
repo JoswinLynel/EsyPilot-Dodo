@@ -337,8 +337,9 @@ pub fn run(app: AppHandle, out: PathBuf) {
 
         // Step 7: keyboard and mouse fallbacks with the foreground guard.
         let person_before = crate::keyhook::PERSON.load(Ordering::Relaxed);
+        // The window typed into, `a`, starts last and so is in front: Windows may refuse to bring it there later (D-050).
         match (Fixture::start(&scratch), Fixture::start(&scratch)) {
-            (Ok(a), Ok(b)) => {
+            (Ok(b), Ok(a)) => {
                 let take = |h: isize| uia::call(std::time::Duration::from_secs(5), move |u| snapshot::take(u, h));
                 match (take(a.hwnd.0 as isize), take(b.hwnd.0 as isize)) {
                     (Ok(sa), Ok(sb)) => {
@@ -750,6 +751,20 @@ pub fn run(app: AppHandle, out: PathBuf) {
 
         diagnostic_witnesses(&scratch, &mut checks);
         data_isolation(&scratch, &mut checks);
+        // Milestone 4, step 1 (D-050): after a key press in another program's window Windows refuses to bring a window
+        // forward, and then nothing may be typed or moved. A helper program presses Shift in the test window in front.
+        // Last, because Windows goes on refusing afterwards.
+        match (Fixture::start(&scratch), Fixture::start(&scratch)) {
+            (Ok(a), Ok(b)) => {
+                let sent = std::process::Command::new(std::env::current_exe().unwrap_or_default()).args(["--send-input", "key", &(input::front().0 as isize).to_string()]).status();
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let c = super::front::refused_types_nothing(&permits, [a.hwnd, b.hwnd]);
+                checks.push(Check { name: c.name, pass: c.pass, detail: format!("helper's Shift: {:?}; {}", sent.map(|s| s.code()), c.detail) });
+                a.close();
+                b.close();
+            }
+            (a, b) => checks.push(Check { name: "front_refused_types_nothing", pass: Some(false), detail: format!("{:?} {:?}", a.err(), b.err()) }),
+        }
 
         finish(&app, &out, checks, Vec::new());
     });

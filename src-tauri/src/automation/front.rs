@@ -246,7 +246,13 @@ fn experiment(app: &AppHandle, out: &std::path::Path, checks: &mut Vec<Check>) -
     checks.push(Check { name: "front_stopped_early", pass: None, detail: if stopped { "yes" } else { "no" }.into() });
     checks.push(Check { name: "foreground_lock_timeout_ms", pass: None, detail: lock_timeout().to_string() });
     if !stopped {
-        checks.push(refused_types_nothing(app, &mut lab));
+        let permits = {
+            let s = app.state::<crate::Shared>();
+            let db = s.db.lock().unwrap();
+            let _ = permits::grant_app(&db, "powershell.exe"); // the test windows, in this test's own data folder
+            permits::Permits::load(&db)
+        };
+        checks.push(refused_types_nothing(&permits, lab.windows));
     }
     let rows = tally(&lab.tries);
     for (case, note, ok, all) in &rows {
@@ -366,30 +372,34 @@ fn cases(lab: &mut Lab, key: &str) -> bool {
     false
 }
 
-/// With Windows refusing, EsyPilot is asked to type into the window behind: neither test window may get a character.
-fn refused_types_nothing(app: &AppHandle, lab: &mut Lab) -> Check {
+/// With Windows refusing, EsyPilot is asked to type, press keys and move the focus in the test window behind: each must
+/// say it was refused, neither window may get a character, and the window in front must stay there.
+pub fn refused_types_nothing(permits: &permits::Permits, windows: [HWND; 2]) -> Check {
     const NAME: &str = "front_refused_types_nothing";
-    let permits = {
-        let s = app.state::<crate::Shared>();
-        let db = s.db.lock().unwrap();
-        let _ = permits::grant_app(&db, "powershell.exe"); // the test windows, in this test's own data folder
-        permits::Permits::load(&db)
-    };
+    let check = |pass, detail| Check { name: NAME, pass, detail };
     let mut notes = Vec::new();
-    for w in lab.windows {
+    for w in windows {
         let h = w.0 as isize;
         match uia::call(Duration::from_secs(5), move |u| snapshot::take(u, h)).map(|s| s.by_automation_id("notes").map(|(_, x)| x.clone())) {
             Ok(Some(x)) => notes.push(x),
-            other => return Check { name: NAME, pass: Some(false), detail: format!("a test window could not be read: {:?}", other.err()) },
+            other => return check(Some(false), format!("a test window could not be read: {:?}", other.err())),
         }
     }
-    let back = lab.windows.iter().position(|w| *w == lab.other()).unwrap_or(0);
-    let r = input::type_text(&permits, &notes[back], "never");
-    let held: Vec<String> = notes.iter().map(|n| tools::act(&permits, n, tools::Action::Read, None).map_or_else(|e| format!("unreadable: {e:?}"), |d| d.observed)).collect();
-    match r {
-        Ok(_) => Check { name: NAME, pass: None, detail: "the window did come forward (typing first sets the focus through UI Automation), so there was no refusal to test".into() },
-        Err(e) => Check { name: NAME, pass: Some(matches!(e, ToolError::ForegroundChanged(_)) && held.iter().all(|t| t.is_empty())), detail: format!("{e:?}; the two fields hold {held:?}") },
+    let before = input::front();
+    let Some(at) = windows.iter().position(|w| *w == before) else { return check(None, "no test window was in front, so nothing was tried".into()) };
+    if apps::focus_window(windows[1 - at]) {
+        return check(None, "Windows allowed the window forward, so there was no refusal to test".into());
     }
+    let back = &notes[1 - at];
+    let tried = [
+        ("type", input::type_text(permits, back, "never")),
+        ("keys", input::press_keys(permits, back, "Shift+Home")),
+        ("focus", tools::act(permits, back, tools::Action::Focus, None)),
+    ];
+    let same = input::front() == before;
+    let held: Vec<_> = notes.iter().map(|n| tools::act(permits, n, tools::Action::Read, None).map(|d| d.observed)).collect();
+    let refused = tried.iter().all(|(_, r)| matches!(r, Err(ToolError::ForegroundChanged(_))));
+    check(Some(refused && same && held.iter().all(|t| t.as_ref().is_ok_and(|t| t.is_empty()))), format!("{tried:?}; same window in front afterwards {same}; the two fields hold {held:?}"))
 }
 
 #[cfg(test)]

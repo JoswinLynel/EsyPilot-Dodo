@@ -70,7 +70,7 @@ One database migration (the fifth): `tasks`, `task_steps`, `audit_log`, and the 
 **Progress, 25 December 2026.** The experiment is built (`scripts/front-test.ps1`) and rehearsed four times with nobody at the PC; the first run stopped at once, because its own window did not load. Rehearsed:
 - With no input anywhere since the test began, Windows allowed every change.
 - After a helper program pressed one key in another program's window, Windows refused all 8 tries, up to 13 s later. This reproduces the refusal. It fits the earlier failures but does not prove that they had the same cause.
-- UI Automation's own "set focus" still brought the window forward. Windows' record of the last input was reset at that moment, so it appears to count as input. EsyPilot has set the focus this way before typing since Milestone 2. Whether point 4 above allows it is the owner's decision.
+- UI Automation's own "set focus" still brought the window forward. Windows' record of the last input was reset at that moment, so it appears to count as input. EsyPilot has set the focus this way before typing since Milestone 2. The owner decided on 29 December that point 4 rules this out ([D-050](../decisions/README.md)); see below.
 
 **The owner's run, 29 December 2026.** 130 tries, Windows allowed all 130. (A first run on 25 December was closed before any try.)
 
@@ -87,8 +87,12 @@ One database migration (the fifth): `tasks`, `task_steps`, `audit_log`, and the 
 
 - **What it means:** after a real shortcut press or a real click, "Bring forward" should rarely be needed, so the design above stands. It stays as the fallback.
 - **Not explained:** the last case was allowed for the owner, but the nearest rehearsal was refused 8 of 8. The rehearsal differed in at least two ways: a program's key press instead of a person's click, and no real press or click on EsyPilot before it. The cause is not known.
-- **Not tested:** what happens on a real refusal, because there was none: the check that nothing is typed had nothing to check. Also not tested: other programs than the test windows, a wait longer than about 6 s, and the person working in another program during a task.
+- **Not tested in that run:** a real refusal, because there was none (tested since, below). Still not tested: other programs than the test windows, a wait longer than about 6 s, and the person working in another program during a task.
 
+
+**The limit (D-050), 29 December 2026.** Typing, key presses and the focus tool now ask Windows first and set the focus only in the window already in front. A new test, `front_refused_types_nothing`, makes Windows refuse and then tries all three: each was refused, both windows stayed empty and the front window stayed in front, in all 5 runs it was in (4 automation, 1 rehearsal).
+- First full run: 5 failures. Three typing tests typed into the window behind and had relied on the old order; they now start with their window in front. The witness test passed again once the new test ran last. The snapshot time (453 ms, target 300, on battery) met its target in the later runs. No pass rule was changed.
+- The next three runs: 68 passed, 1 failed each time (`apps_focus_window`). Real apps were not part of these runs.
 
 `apps_focus_window` keeps its rule and is reported as failing for as long as it fails. The real cases get their own tests beside it.
 
