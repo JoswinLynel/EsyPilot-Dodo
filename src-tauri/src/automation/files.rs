@@ -13,9 +13,38 @@ const MAX_DEPTH: usize = 8;
 const MAX_VISITED: usize = 20_000;
 const MAX_TIME: Duration = Duration::from_secs(3);
 const REPARSE_POINT: u32 = 0x400;
+const HIDDEN: u32 = 0x2;
 
 /// Never opened: opening them runs code.
-const RUNS_CODE: &[&str] = &["exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "msp", "scr", "hta", "cpl", "lnk", "url", "reg", "pif", "appref-ms", "jar", "py", "pyw"];
+const RUNS_CODE: &[&str] = &["exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "msp", "scr", "hta", "cpl", "lnk", "url", "reg", "pif", "appref-ms", "jar", "py", "pyw",
+    "chm", "msc", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "settingcontent-ms", "library-ms", "search-ms", "iso", "img",
+    "vhd", "vhdx", "scf", "inf", "ws", "wsc", "sct", "jnlp", "diagcab", "rdp", "xll", "ps1xml", "sh"];
+
+/// Kinds of file a search can ask for. Files of these kinds open without asking; any other kind asks first, because
+/// opening it could run something.
+pub const KINDS: &[(&str, &[&str])] = &[
+    ("pdf", &["pdf"]),
+    ("document", &["docx", "doc", "odt", "rtf", "txt", "md", "epub", "xps"]),
+    ("spreadsheet", &["xlsx", "xls", "csv", "ods", "tsv"]),
+    ("presentation", &["pptx", "ppt", "odp"]),
+    ("picture", &["jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "tif", "tiff"]),
+    ("video", &["mp4", "mov", "mkv", "avi", "wmv", "webm"]),
+    ("audio", &["mp3", "wav", "m4a", "flac", "ogg", "wma"]),
+];
+
+pub fn extensions(kind: &str) -> &'static [&'static str] {
+    KINDS.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, e)| e)
+}
+
+fn extension(path: &Path) -> String {
+    path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// A folder, or a file of a kind in `KINDS`.
+pub fn known_kind(path: &Path) -> bool {
+    let ext = extension(path);
+    path.is_dir() || KINDS.iter().any(|(_, e)| e.contains(&ext.as_str()))
+}
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Found {
@@ -27,7 +56,10 @@ pub struct Found {
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Search {
+    /// Newest first.
     pub found: Vec<Found>,
+    /// How many fitted, those left out of `found` included.
+    pub total: usize,
     pub visited: usize,
     /// False when a limit stopped the search before it had looked everywhere.
     pub complete: bool,
@@ -38,8 +70,9 @@ fn found(path: PathBuf, md: &std::fs::Metadata) -> Found {
     Found { path, is_dir: md.is_dir(), size: md.len(), modified_ms }
 }
 
-/// Files and folders under `root` whose names contain every word of `query`, case ignored.
-pub fn search(permits: &Permits, root: &Path, query: &str, max_results: usize) -> Result<Search, ToolError> {
+/// Files and folders under `root` whose names contain every word of `query`, case ignored. With `extensions` only files
+/// of those kinds, with neither words nor kinds every file. The newest `max_results` are returned.
+pub fn search(permits: &Permits, root: &Path, query: &str, extensions: &[&str], max_results: usize) -> Result<Search, ToolError> {
     permits.folder(root).ok_or_else(|| ToolError::Denied("EsyPilot has not been allowed to look in this folder".into()))?;
     let root = std::fs::canonicalize(root).map_err(|e| ToolError::NotFound(e.to_string()))?;
     let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_string).collect();
@@ -50,17 +83,18 @@ pub fn search(permits: &Permits, root: &Path, query: &str, max_results: usize) -
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
             visited += 1;
-            if visited > MAX_VISITED || started.elapsed() > MAX_TIME || out.len() >= max_results {
+            if visited > MAX_VISITED || started.elapsed() > MAX_TIME {
                 complete = false;
                 break 'walk;
             }
             // DirEntry metadata does not follow links, so a junction is seen as itself and never entered.
             let Ok(md) = e.metadata() else { continue };
-            if md.file_attributes() & REPARSE_POINT != 0 {
+            if md.file_attributes() & (REPARSE_POINT | HIDDEN) != 0 {
                 continue;
             }
             let name = e.file_name().to_string_lossy().to_lowercase();
-            if !words.is_empty() && words.iter().all(|w| name.contains(w)) {
+            let kind = if extensions.is_empty() { !words.is_empty() || !md.is_dir() } else { !md.is_dir() && extensions.contains(&extension(&e.path()).as_str()) };
+            if kind && words.iter().all(|w| name.contains(w)) {
                 out.push(found(e.path(), &md));
             }
             if md.is_dir() {
@@ -72,7 +106,10 @@ pub fn search(permits: &Permits, root: &Path, query: &str, max_results: usize) -
             }
         }
     }
-    Ok(Search { found: out, visited, complete })
+    out.sort_by_key(|f| std::cmp::Reverse(f.modified_ms));
+    let total = out.len();
+    out.truncate(max_results);
+    Ok(Search { found: out, total, visited, complete })
 }
 
 /// The Recent items Windows keeps: how many shortcuts were read, and the targets inside granted folders, newest first.
@@ -125,7 +162,7 @@ pub fn may_open(permits: &Permits, path: &Path) -> Result<(), ToolError> {
             ToolError::Denied("EsyPilot has not been allowed to use this folder".into())
         });
     }
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = extension(path);
     if path.is_file() && RUNS_CODE.contains(&ext.as_str()) {
         return Err(ToolError::Denied(format!("EsyPilot does not open .{ext} files, because opening them runs a program")));
     }
@@ -178,17 +215,27 @@ mod tests {
         }
         let junction = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(root.join("link")).arg(&outside).output().map(|o| o.status.success()).unwrap_or(false);
         let p = Permits { apps: vec![], folders: vec![(root.clone(), false)], pointer: false };
-        let s = search(&p, &root, "REPORT", 50).unwrap();
+        let s = search(&p, &root, "REPORT", &[], 50).unwrap();
         let mut names: Vec<String> = s.found.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["Q3 report.txt", "report final.docx"], "junction created: {junction}");
         assert!(s.complete);
-        assert!(matches!(search(&p, &outside, "report", 50), Err(ToolError::Denied(_))));
+        assert!(matches!(search(&p, &outside, "report", &[], 50), Err(ToolError::Denied(_))));
         assert!(matches!(may_open(&p, &outside.join("report secret.txt")), Err(ToolError::Denied(_))));
         assert!(matches!(may_open(&p, &root.join("missing.txt")), Err(ToolError::NotFound(_))));
         std::fs::write(root.join("run.cmd"), "echo").unwrap();
         assert!(matches!(may_open(&p, &root.join("run.cmd")), Err(ToolError::Denied(_))));
         assert!(may_open(&p, &root.join("notes.txt")).is_ok());
+        // By kind, newest first, more than fit counted.
+        for (i, name) in ["old.pdf", "new.PDF", "middle.pdf"].iter().enumerate() {
+            let f = std::fs::File::create(root.join("a").join(name)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - Duration::from_secs([300, 100, 200][i])).unwrap();
+        }
+        let s = search(&p, &root, "", extensions("pdf"), 2).unwrap();
+        let names: Vec<_> = s.found.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!((names, s.total), (vec!["new.PDF".to_string(), "middle.pdf".into()], 3));
+        assert_eq!(search(&p, &root, "report", extensions("document"), 9).unwrap().total, 2);
+        assert!(known_kind(&root) && known_kind(&root.join("x.PDF")) && !known_kind(&root.join("x.xlsm")) && !known_kind(&root.join("x")));
         let _ = std::fs::remove_dir(root.join("link"));
         let _ = std::fs::remove_dir_all(&base);
     }

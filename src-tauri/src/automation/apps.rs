@@ -133,6 +133,14 @@ pub fn window_app_id(h: HWND) -> Option<String> {
     }
 }
 
+/// What the person's permission belongs to: the program's file name, or for a Store app its own app id, because all of
+/// them share one host program. Lower case; empty if Windows does not say.
+pub fn identity(hwnd: isize) -> String {
+    let h = wins::hwnd(hwnd);
+    let file = wins::process_info(wins::pid_of(h)).0.rsplit('\\').next().unwrap_or("").to_lowercase();
+    if file == "applicationframehost.exe" { window_app_id(h).unwrap_or_default().to_lowercase() } else { file }
+}
+
 /// Starts the app. Returns the process id when Windows gives one (Store apps' and most desktop launches do).
 pub fn launch(app: &App) -> Result<Option<u32>, String> {
     let app = app.clone();

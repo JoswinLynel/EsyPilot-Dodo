@@ -46,7 +46,10 @@ impl<C: FnMut(&ToolCall) -> Check + Send, A: FnMut(&ToolCall) -> Outcome + Send>
     fn check(&mut self, call: &ToolCall) -> Check {
         (self.check)(call)
     }
-    fn act(&mut self, call: &ToolCall, _: &mut dyn FnMut()) -> Outcome {
+    fn allow(&mut self, _: &ToolCall, always: bool) {
+        self.did.lock().unwrap().push(if always { "always".into() } else { "this task".into() });
+    }
+    fn act(&mut self, call: &ToolCall, _: Option<&Card>, _: &mut dyn FnMut()) -> Outcome {
         self.did.lock().unwrap().push(call.name.clone());
         (self.act)(call)
     }
@@ -57,7 +60,20 @@ fn go(call: &ToolCall) -> Check {
 }
 
 fn done(_: &ToolCall) -> Outcome {
-    Outcome::Done { short: "ok".into(), content: "Secret window text".into(), verified: true }
+    Outcome::Done { short: "ok".into(), content: "Secret window text".into(), verified: Some(true) }
+}
+
+fn card(shown: &str, permission: bool) -> Card {
+    Card { shown: shown.into(), kept: "Send".into(), permission, stamp: 0 }
+}
+
+fn until(c: &Control, state: State) -> View {
+    let end = Instant::now() + Duration::from_secs(5);
+    while c.view().state != state && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(c.view().state, state);
+    c.view()
 }
 
 type Did = Arc<Mutex<Vec<String>>>;
@@ -175,11 +191,12 @@ fn a_yes_covers_only_what_the_card_said() {
     let shows = Arc::new(Mutex::new("Send to A"));
     let s = shows.clone();
     let script = Script::new(vec![vec![("send", json!({}))]]);
-    let (c, did) = begin(&db(), script, LIMITS, move |_| Check::Ask(s.lock().unwrap().to_string()), done);
+    let (c, did) = begin(&db(), script, LIMITS, move |_| Check::Ask(card(*s.lock().unwrap(), false)), done);
     assert!(reach(&c, State::Approval));
     let first = c.view();
     assert_eq!(first.note, "Send to A");
     assert!(!c.answer(first.card, Said::Words("yes".into())), "words do not approve");
+    assert!(!c.answer(first.card, Said::Always), "only a permission is ever given for good");
     *shows.lock().unwrap() = "Send to B";
     assert!(c.answer(first.card, Said::Yes));
     while c.view().card == first.card {
@@ -226,16 +243,92 @@ fn touching_the_keyboard_pauses_the_task() {
 fn done_needs_a_confirmed_last_step() {
     let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let one = || Script::new(vec![vec![("write", json!({}))]]);
-    let (c, _) = begin(&db(), one(), LIMITS, go, |_| Outcome::Done { short: String::new(), content: String::new(), verified: false });
+    let (c, _) = begin(&db(), one(), LIMITS, go, |_| Outcome::Done { short: String::new(), content: String::new(), verified: Some(false) });
     assert_eq!(ends(&c), State::Failed);
     assert!(c.view().note.ends_with("Not confirmed: write"));
-    let (c, _) = begin(&db(), one(), LIMITS, go, |_| Outcome::Failed { short: "Greyed out".into() });
+    let (c, _) = begin(&db(), one(), LIMITS, go, |_| Outcome::Failed { short: "Greyed out".into(), content: String::new() });
     assert_eq!(ends(&c), State::Failed);
     let (c, _) = begin(&db(), one(), LIMITS, go, |_| panic!("a bug in a tool"));
     assert_eq!(ends(&c), State::Failed);
     let (c, did) = begin(&db(), one(), LIMITS, |_| Check::Refuse("Never".into()), done);
     assert_eq!(ends(&c), State::Done, "nothing was done, so nothing is unconfirmed");
     assert!(did.lock().unwrap().is_empty());
+}
+
+#[test]
+fn reading_does_not_count_as_confirmation() {
+    let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let script = || Script::new(vec![vec![("write", json!({})), ("read", json!({}))]]);
+    for (written, end) in [(false, State::Failed), (true, State::Done)] {
+        let (c, _) = begin(&db(), script(), LIMITS, go, move |x| Outcome::Done { short: String::new(), content: String::new(), verified: (x.name == "write").then_some(written) });
+        assert_eq!(ends(&c), end);
+    }
+}
+
+#[test]
+fn a_permission_is_given_once_and_the_step_is_checked_again() {
+    let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    for (said, noted) in [(Said::Yes, "this task"), (Said::Always, "always")] {
+        let db = db();
+        let mut asked = 0;
+        let check = move |_: &ToolCall| {
+            asked += 1;
+            match asked {
+                // A yes to the app is no yes to the button.
+                1 => Check::Ask(card("Let EsyPilot use Excel?", true)),
+                _ => Check::Ask(card("Send to Dana", false)),
+            }
+        };
+        let (c, did) = begin(&db, Script::new(vec![vec![("send", json!({}))]]), LIMITS, check, done);
+        let v = until(&c, State::Approval);
+        assert!(v.permission && c.answer(v.card, said));
+        while c.view().card == v.card {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let v = until(&c, State::Approval);
+        assert!(!v.permission && v.note == "Send to Dana" && did.lock().unwrap().len() == 1);
+        assert!(!c.answer(v.card, Said::Always));
+        assert!(c.answer(v.card, Said::Yes));
+        assert_eq!(ends(&c), State::Done);
+        assert_eq!(*did.lock().unwrap(), [noted, "send"]);
+        assert_eq!(text(&db, "SELECT what, yes FROM task_approval"), "Text(\"Send\"),Integer(1)\nText(\"Send\"),Integer(1)", "saved without what the card showed");
+    }
+}
+
+#[test]
+fn the_same_step_failing_twice_asks_the_person() {
+    let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let script = || Script::new((0..4).map(|_| vec![("press", json!({}))]).collect());
+    for refuse in [false, true] {
+        let check = move |x: &ToolCall| if refuse { Check::Refuse("Never".into()) } else { go(x) };
+        let (c, _) = begin(&db(), script(), LIMITS, check, |_| Outcome::Failed { short: "Greyed out".into(), content: String::new() });
+        for _ in 0..2 {
+            let v = until(&c, State::Paused);
+            assert!(v.note.contains("did not work twice"));
+            assert!(c.answer(v.card, Said::Yes));
+            while c.view().card == v.card && !c.view().state.ended() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        ends(&c);
+    }
+}
+
+#[test]
+fn a_window_windows_keeps_back_pauses_and_then_the_step_is_done() {
+    let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let db = db();
+    let mut tries = 0;
+    let (c, did) = begin(&db, Script::new(vec![vec![("type", json!({}))]]), LIMITS, go, move |x| {
+        tries += 1;
+        if tries == 1 { Outcome::Behind { app: "Excel".into() } } else { done(x) }
+    });
+    let v = until(&c, State::Paused);
+    assert!(v.note.contains("Windows keeps Excel behind"));
+    assert!(c.answer(v.card, Said::Yes));
+    assert_eq!(ends(&c), State::Done);
+    assert_eq!(*did.lock().unwrap(), ["type", "type"]);
+    assert_eq!(text(&db, "SELECT state FROM task_step"), "Text(\"not started\")\nText(\"done\")");
 }
 
 #[test]

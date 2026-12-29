@@ -52,10 +52,12 @@ struct Writer {
 impl Hands for Writer {
     fn check(&mut self, call: &ToolCall) -> Check {
         let what = format!("{} line", call.name);
-        if call.name == "send" { Check::Ask(what) } else { Check::Go(what) }
+        if call.name == "send" { Check::Ask(Card { shown: what.clone(), kept: what, permission: false, stamp: 0 }) } else { Check::Go(what) }
     }
 
-    fn act(&mut self, call: &ToolCall, checking: &mut dyn FnMut()) -> Outcome {
+    fn allow(&mut self, _: &ToolCall, _: bool) {}
+
+    fn act(&mut self, call: &ToolCall, _: Option<&Card>, checking: &mut dyn FnMut()) -> Outcome {
         let wrote = std::fs::OpenOptions::new().create(true).append(true).open(&self.file).and_then(|mut f| writeln!(f, "{}", call.name));
         if self.hold == Some(State::Acting) {
             std::thread::sleep(self.busy);
@@ -64,7 +66,7 @@ impl Hands for Writer {
         if self.hold == Some(State::Checking) {
             std::thread::sleep(self.busy);
         }
-        Outcome::Done { short: "line written".into(), content: "written".into(), verified: wrote.is_ok() }
+        Outcome::Done { short: "line written".into(), content: "written".into(), verified: Some(wrote.is_ok()) }
     }
 }
 

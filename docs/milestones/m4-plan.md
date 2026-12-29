@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; step 1 is under way.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 3 are done.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -123,6 +123,16 @@ States: understanding, planning, question, acting, approval, checking, paused, t
 | Keyboard and pointer | `type_text`, `press_keys`, `click_at` |
 | Files | `find_files` (words, type, newest first), `open_file` |
 | Conversation | `update_plan`, `ask_person`, `finish` |
+
+**Progress, 29 December 2026 (step 3).** All 20 tools, the asking rules and the never list are in `src-tauri/src/agent/` (`tools.rs`, `rules.rs`). They were driven by a scripted stand-in through the real engine, on EsyPilot's own test window, a test folder and Calculator. No request went to Gemini.
+- **Permission:** one card for the app, then 14 steps without a further question. "Always" held in the next task; another provider asks again. The window's title was not shown before the yes.
+- **Approval:** Send was pressed only after a yes. When a field changed while the card was up, the yes was not used and EsyPilot asked again. When it changed at the last moment, after the second check, nothing was pressed.
+- **Never:** the password was neither read nor filled, and script windows were refused even with a saved permission.
+- **When Windows refuses the front:** nothing was typed and the person is asked to click the window.
+- **History:** none of the window's or files' texts were in the saved steps.
+- **Results:** 76 of 76 unit tests. The last automation run: 81 passed, 1 failed (`apps_focus_window`, failing since Milestone 2 and still reported as failing), 5 not run or information only. Self-test 17 of 17; `--task-test` 8 of 8. Four earlier automation runs had failures in the new checks, from wrong lookups or looking too early in the test script; no pass rule was loosened. They also showed that cards wrote file paths in an unreadable form, which is fixed.
+- **Not covered by the last run:** opening a found file or folder for real, and Excel. Both passed in the run before it (`--real-apps`); after that only the asking rules changed.
+- **Known limits:** cards name a desktop app by its program file, such as excel.exe, until the cards get their design (step 5). Risky labels are recognised in a few languages only. No real task with Gemini has been tried; that is step 4.
 
 ## 6. Your control
 

@@ -26,6 +26,9 @@ const MIGRATIONS: &[&str] = &[
        started_ms INTEGER NOT NULL, ended_ms INTEGER, PRIMARY KEY (task, n));
      CREATE TABLE task_approval (task INTEGER NOT NULL, what TEXT NOT NULL, yes INTEGER NOT NULL, at_ms INTEGER NOT NULL);
      CREATE TABLE task_change (task INTEGER NOT NULL, state TEXT NOT NULL, at_ms INTEGER NOT NULL);",
+    // 6: Milestone 4, a permission belongs to the provider named on its card (D-046)
+    "ALTER TABLE app_grants ADD COLUMN provider TEXT NOT NULL DEFAULT '';
+     ALTER TABLE folder_grants ADD COLUMN provider TEXT NOT NULL DEFAULT '';",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -7,7 +7,7 @@
 use super::error::ToolError;
 use super::permits::Permits;
 use super::snapshot::{self, Selector};
-use super::tools::{self, ActionEvent, Done, Kind};
+use super::tools::{self, ActionEvent, Approval, Done, Kind};
 use super::{apps, uia, windows as wins};
 use crate::keyhook::{gate, PERSON};
 use std::sync::atomic::Ordering;
@@ -119,12 +119,16 @@ pub fn vk(name: &str) -> Option<VIRTUAL_KEY> {
 
 /// The checks before input: element found again, app granted, risk allowed, window in front. Returns the element's
 /// rectangle and its target description.
-fn prepare(permits: &Permits, sel: &Selector, kind: Kind, focus: bool) -> Result<[i32; 4], ToolError> {
-    let (permits, s, k) = (permits.clone(), sel.clone(), kind);
+fn prepare(permits: &Permits, sel: &Selector, kind: Kind, focus: bool, approval: Option<&Approval>) -> Result<[i32; 4], ToolError> {
+    let (permits, s, k, approval) = (permits.clone(), sel.clone(), kind, approval.copied());
     let rect = uia::call(Duration::from_secs(6), move |u| unsafe {
-        let (el, _) = snapshot::find_again(u, &s)?;
+        let raw = snapshot::read_tree(u, s.hwnd, snapshot::MAX_DEPTH)?;
+        let (el, _) = snapshot::find_in(&raw, &s)?;
         let t = tools::target_of(&el, s.pid);
-        tools::gate(&permits, s.pid, &k, &t, false)?;
+        tools::gate(&permits, &s, &k, &t, approval.is_some())?;
+        if let Some(a) = approval {
+            a.holds(&t.name, &raw)?;
+        }
         if !el.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) {
             return Err(ToolError::Disabled(format!("\"{}\" is disabled", t.name)));
         }
@@ -176,20 +180,20 @@ fn read_back(sel: &Selector) -> String {
 /// window is in front when it delivers them). Before every character the target window must still be in front, the
 /// same field must still have the focus, and the person must not have pressed a key or clicked; otherwise typing stops.
 /// A line break is Enter, so text with line breaks is classified as pressing Enter too.
-pub fn type_text(permits: &Permits, sel: &Selector, text: &str) -> Result<Done, ToolError> {
-    type_text_with(permits, sel, text, false, Duration::from_millis(1)).0
+pub fn type_text(permits: &Permits, sel: &Selector, text: &str, approval: Option<&Approval>) -> Result<Done, ToolError> {
+    type_text_with(permits, sel, text, false, Duration::from_millis(1), approval).0
 }
 
 /// `type_text` with the counts. `pace` is the pause after every `CHUNK` characters. `observe` is for the root-cause
 /// diagnostic in the automation test only: it types through the shared keyboard queue as EsyPilot did before the
 /// review, with the hook gate counting keys that reach another window instead of holding them back.
-pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bool, pace: Duration) -> (Result<Done, ToolError>, gate::Counts) {
+pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bool, pace: Duration, approval: Option<&Approval>) -> (Result<Done, ToolError>, gate::Counts) {
     let none = gate::Counts { passed: 0, held: 0, elsewhere: 0 };
     macro_rules! tryq { ($e:expr) => { match $e { Ok(v) => v, Err(e) => return (Err(e), none) } } }
     if text.contains('\n') {
-        tryq!(prepare(permits, sel, Kind::Keys("Enter".into()), false));
+        tryq!(prepare(permits, sel, Kind::Keys("Enter".into()), false, approval));
     }
-    let rect = tryq!(prepare(permits, sel, Kind::Type, true));
+    let rect = tryq!(prepare(permits, sel, Kind::Type, true, approval));
     if observe {
         return through_queue_observed(sel, text, rect, pace);
     }
@@ -351,9 +355,9 @@ fn through_queue_observed(sel: &Selector, text: &str, rect: [i32; 4], pace: Dura
 }
 
 /// Presses a key chord such as "Ctrl+A" or "Shift+Home" with the element focused.
-pub fn press_keys(permits: &Permits, sel: &Selector, chord: &str) -> Result<Done, ToolError> {
+pub fn press_keys(permits: &Permits, sel: &Selector, chord: &str, approval: Option<&Approval>) -> Result<Done, ToolError> {
     let keys: Vec<VIRTUAL_KEY> = chord.split('+').map(|k| vk(k).ok_or_else(|| ToolError::Failed(format!("unknown key \"{k}\"")))).collect::<Result<_, _>>()?;
-    let rect = prepare(permits, sel, Kind::Keys(chord.into()), true)?;
+    let rect = prepare(permits, sel, Kind::Keys(chord.into()), true, approval)?;
     let window = wins::hwnd(sel.hwnd);
     guard(window, PERSON.load(Ordering::Relaxed), 0)?;
     tools::emit(ActionEvent::Started { rect, kind: format!("Keys {chord}") });
@@ -370,11 +374,11 @@ pub fn press_keys(permits: &Permits, sel: &Selector, chord: &str) -> Result<Done
 
 /// Clicks the middle of the element with the real pointer, then puts the pointer back where it was. Returns whether
 /// the pointer is back exactly. Refused, before anything is touched, unless the person lets EsyPilot borrow the pointer.
-pub fn click(permits: &Permits, sel: &Selector) -> Result<(Done, bool), ToolError> {
+pub fn click(permits: &Permits, sel: &Selector, approval: Option<&Approval>) -> Result<(Done, bool), ToolError> {
     if !permits.pointer {
         return Err(ToolError::Denied("this needs a real click, which would borrow your mouse pointer for a moment, so it needs your OK first".into()));
     }
-    let r = prepare(permits, sel, Kind::Click, false)?;
+    let r = prepare(permits, sel, Kind::Click, false, approval)?;
     let window = wins::hwnd(sel.hwnd);
     guard(window, PERSON.load(Ordering::Relaxed), 0)?;
     let (x, y) = ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);

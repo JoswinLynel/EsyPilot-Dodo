@@ -8,14 +8,11 @@ pub enum ToolError {
     /// The element changed or went away since it was read, and could not be found again for certain.
     Stale(String),
     Disabled(String),
-    Timeout(String),
     AppNotResponding(String),
     /// Not allowed: no permission, or it needs the person's approval.
     Denied(String),
     /// The window runs with higher rights than EsyPilot; it can be neither read nor driven.
     Elevated(String),
-    /// The action ran but its effect could not be confirmed.
-    Unverified(String),
     /// The person (or another program) brought another window to the front, so input stopped.
     ForegroundChanged(String),
     /// Input that was not EsyPilot's own (the person, or another program) arrived while it typed or clicked, so it stopped.

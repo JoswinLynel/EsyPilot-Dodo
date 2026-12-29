@@ -54,6 +54,10 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-048 | Attachments move to Milestone 5 | Accepted (owner, 25 Dec) |
 | D-049 | A task keeps its request, steps, approvals and timings for 30 days, and nothing else | Accepted (owner, 25 Dec) |
 | D-050 | UI Automation's "set focus" is used only in the window already in front | Accepted (owner, 29 Dec) |
+| D-051 | Opening an app or bringing it forward needs no permission card; reading or using it does | Accepted; reported to the owner with step 3 |
+| D-052 | Browsers and Windows Settings can be opened, not operated | Accepted; follows from D-017 |
+| D-053 | The model says beforehand what will show that a press worked, and only something new counts | Accepted |
+| D-054 | The model uses short ids EsyPilot gave out, never paths or programs of its own | Accepted |
 
 ## D-001 One Rust core process; windows are views
 
@@ -289,3 +293,19 @@ Choice: no window text and no conversation on disk. Alternative: whole conversat
 ## D-050 UI Automation's "set focus" is used only in the window already in front (owner, 29 Dec 2026)
 
 Choice: EsyPilot first asks Windows to bring the window forward. Only if it is in front does EsyPilot move the focus to the field. If Windows refuses, nothing is typed, no key is pressed and no focus is moved. Reason: "set focus" brought a window forward after Windows had refused, which D-042 rules out. Consequence: "Bring forward" may be needed a little more often. Alternative: keep setting the focus first, as Milestone 2 did.
+
+## D-051 Opening an app or bringing it forward needs no permission card (29 Dec 2026)
+
+Choice: the card for an app appears before its window is read or used. Opening it or bringing it forward sends nothing from the window to the provider, so neither asks. Only installed apps found by `find_apps` can be opened, and never those on the never list. This is narrower than the plan's "using an app for the first time". Alternative: ask before opening too, which would mean a card for "Open Excel".
+
+## D-052 Browsers and Windows Settings can be opened, not operated (29 Dec 2026)
+
+Choice: they may be opened and brought forward; their windows are not read or used. Browsers follow from D-017. Windows Settings can weaken the PC's protection.
+
+## D-053 The model says beforehand what will show that a press worked (29 Dec 2026)
+
+Choice: pressing a button, choosing from a menu and clicking need an `expect`: a text that will appear, "window opens" or "window closes". It counts only if it was not there before and appears within 3 seconds. Otherwise the step is "not confirmed" and the task cannot end as done on it. Alternative: take the app's silence as success.
+
+## D-054 The model uses only ids EsyPilot gave out (29 Dec 2026)
+
+Choice: windows, controls, apps and files have ids such as w1, 3e12, a1 and f1. A control's id is valid only for the latest look at its window. A path or program name written by the model is refused, except a folder to search, which is checked against a list of system folders and then asks the person.

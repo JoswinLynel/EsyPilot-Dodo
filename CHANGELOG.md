@@ -7,6 +7,7 @@
 - Plan approved with D-042 to D-049 ([m4-plan.md](docs/milestones/m4-plan.md)).
 - Step 1, under way: an experiment that shows when Windows lets EsyPilot bring a window to the front (`scripts/front-test.ps1`). The refusal is reproduced in a rehearsal; in the owner's run Windows allowed all 130 changes. EsyPilot now sets the focus only in the window already in front (D-050); when Windows refuses, nothing is typed (`front_refused_types_nothing`).
 - Step 2: the task engine (`src-tauri/src/agent/`) with saved states, limits, questions, approvals, Pause and Stop, against a scripted stand-in; database schema 5; unfinished tasks are marked interrupted at the next start; Esc twice stops the running task; `esypilot.exe --task-test <out.json>`.
+- Step 3: the 20 tools, the asking rules and the never list; permissions tied to the provider (database schema 6); an approval is refused once the window's content has changed; file search by kind, newest first (D-051 to D-054). Checked by the `agent_*` tests in the automation suite, without Gemini.
 
 ### Milestone 3: cloud AI foundation (approved 25 December 2026 with Gemini only; OpenAI still to do)
 

@@ -2,12 +2,17 @@
 //! what to do, lets `Hands` do it, saves every change of state before the next action, keeps the limits (D-043), and
 //! obeys Stop, Pause and the person's answers. It knows neither Gemini nor the automation tools: those arrive in steps
 //! 3 and 4. Until step 7 only test modes start a task (D-030).
+mod live;
+mod rules;
 pub mod standin;
+mod tools;
+pub use live::{behind as behind_test, run as tools_test};
 #[cfg(test)]
 mod tests;
 
 use crate::gateway::{self, ToolCall, ToolResult, Usage};
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
@@ -65,26 +70,45 @@ pub trait Brain: Send {
     fn next(&mut self, results: Vec<ToolResult>, stop: watch::Receiver<bool>) -> (Result<Answer, gateway::Error>, Usage);
 }
 
-/// What `Hands` makes of a call before anything is done. The text is what the person reads on the step or the card.
+/// What the person is asked before a step. A yes covers exactly this card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    /// What the person reads, with what the app shows now. Never saved.
+    pub shown: String,
+    /// The same in short, for the 30 days: no window text (D-049).
+    pub kept: String,
+    /// A permission: yes counts for this task, and "always" is offered.
+    pub permission: bool,
+    /// Stands for everything filled in, ticked and selected in the window, also what `shown` has no room for.
+    pub stamp: u64,
+}
+
+/// What `Hands` makes of a call before anything is done. `Go` holds the step in short, which is saved.
 pub enum Check {
     Go(String),
-    Ask(String),
+    Ask(Card),
     Refuse(String),
 }
 
 /// `short` is saved for 30 days, so it is EsyPilot's own words and never a window's text (D-049). `content` goes to the
 /// model only.
 pub enum Outcome {
-    Done { short: String, content: String, verified: bool },
-    Failed { short: String },
-    /// The person used the keyboard or mouse, so the step stopped part-way (D-033).
+    /// `verified`: whether the effect was seen in the app; None if the step shows nothing about it either way.
+    Done { short: String, content: String, verified: Option<bool> },
+    Failed { short: String, content: String },
+    /// The person used the keyboard or mouse, or another window came forward, so the step stopped part-way (D-033).
     Touched { short: String },
+    /// Windows did not let this app's window come forward, so nothing was done (D-042).
+    Behind { app: String },
 }
 
 pub trait Hands: Send {
     fn check(&mut self, call: &ToolCall) -> Check;
-    /// Does one action. Calls `checking` once it is handed over and only the reading back is left.
-    fn act(&mut self, call: &ToolCall, checking: &mut dyn FnMut()) -> Outcome;
+    /// The person gave the permission `check` asked for, for this task or always.
+    fn allow(&mut self, call: &ToolCall, always: bool);
+    /// Does one action; `yes` is the card the person approved for it. Calls `checking` once the action is handed over and
+    /// only the reading back is left.
+    fn act(&mut self, call: &ToolCall, yes: Option<&Card>, checking: &mut dyn FnMut()) -> Outcome;
 }
 
 /// What one allowance holds (D-043). Compared between requests and steps, so the last one can go over a little.
@@ -101,6 +125,8 @@ pub const LIMITS: Limits = Limits { sent: 300_000, received: 20_000, steps: 40, 
 pub enum Said {
     Words(String),
     Yes,
+    /// Yes to a permission, also for later tasks.
+    Always,
     No,
 }
 
@@ -112,6 +138,8 @@ pub struct View {
     pub plan: Vec<String>,
     /// Counts the questions and cards. An answer names the one it belongs to.
     pub card: u64,
+    /// The card is a permission, so `Said::Always` fits it too.
+    pub permission: bool,
 }
 
 #[derive(Default)]
@@ -133,7 +161,7 @@ pub struct Control {
 impl Control {
     fn new() -> Self {
         Control {
-            view: Mutex::new(View { state: State::Understanding, note: String::new(), plan: Vec::new(), card: 0 }),
+            view: Mutex::new(View { state: State::Understanding, note: String::new(), plan: Vec::new(), card: 0, permission: false }),
             signals: Mutex::default(),
             changed: Condvar::new(),
             stop: watch::channel(false).0,
@@ -160,7 +188,8 @@ impl Control {
     /// on screen or the answer does not fit it, so a late click never approves something else.
     pub fn answer(&self, card: u64, said: Said) -> bool {
         let v = self.view.lock().unwrap();
-        let fits = matches!((v.state, &said), (State::Question, Said::Words(_)) | (State::Approval, Said::Yes | Said::No) | (State::Paused, Said::Yes));
+        let fits = matches!((v.state, &said), (State::Question, Said::Words(_)) | (State::Approval, Said::Yes | Said::No) | (State::Paused, Said::Yes))
+            || (v.permission && matches!((v.state, &said), (State::Approval, Said::Always)));
         if !fits || v.card != card {
             return false;
         }
@@ -197,7 +226,7 @@ pub fn start(db: Arc<Mutex<Connection>>, request: &str, mut brain: Box<dyn Brain
     *current = Some(c.clone());
     let control = c.clone();
     std::thread::spawn(move || {
-        let mut t = Task { db, id, c, limits, allowances: 1, used: Usage::default(), steps: 0, work: Duration::ZERO, since: Instant::now(), last: None };
+        let mut t = Task { db, id, c, limits, allowances: 1, used: Usage::default(), steps: 0, work: Duration::ZERO, since: Instant::now(), last: None, failures: HashMap::new() };
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.run(&mut *brain, &mut *hands)));
         let end = match ran {
             Ok(end) => end,
@@ -244,6 +273,8 @@ struct Task {
     since: Instant,
     /// The last step, and whether it was confirmed in the app.
     last: Option<(String, bool)>,
+    /// How often each step has failed in a row.
+    failures: HashMap<String, u32>,
 }
 
 impl Task {
@@ -316,47 +347,84 @@ impl Task {
 
     fn step(&mut self, hands: &mut dyn Hands, call: &ToolCall) -> Result<Result<String, String>, End> {
         // A yes covers exactly what the card said: if the check now says something else, EsyPilot asks again.
-        let mut approved = None;
-        let what = loop {
+        let mut approved: Option<Card> = None;
+        loop {
             self.gate()?;
-            match hands.check(call) {
-                Check::Go(what) => break what,
-                Check::Ask(what) if approved.as_ref() == Some(&what) => break what,
-                Check::Ask(what) => {
-                    let yes = matches!(self.wait(State::Approval, &what, "")?, Said::Yes);
-                    self.save(|db, id, now| db.execute("INSERT INTO task_approval (task, what, yes, at_ms) VALUES (?1, ?2, ?3, ?4)", params![id, what, yes, now]))?;
+            let (what, yes) = match hands.check(call) {
+                Check::Go(what) => (what, None),
+                Check::Ask(card) if approved.as_ref() == Some(&card) => (card.kept.clone(), Some(card)),
+                Check::Ask(card) => {
+                    self.c.view.lock().unwrap().permission = card.permission;
+                    let said = self.wait(State::Approval, &card.shown, "")?;
+                    let yes = !matches!(said, Said::No);
+                    self.save(|db, id, now| db.execute("INSERT INTO task_approval (task, what, yes, at_ms) VALUES (?1, ?2, ?3, ?4)", params![id, card.kept, yes, now]))?;
                     if !yes {
-                        return Ok(Err("The person said no. Do not try to reach the same thing another way.".into()));
+                        return self.failed(card.kept, "The person said no. Do not try to reach the same thing another way.".into());
                     }
-                    approved = Some(what);
+                    if card.permission {
+                        hands.allow(call, matches!(said, Said::Always));
+                    } else {
+                        approved = Some(card);
+                    }
+                    continue;
                 }
-                Check::Refuse(why) => return Ok(Err(why)),
+                Check::Refuse(why) => return self.failed(format!("{} {}", call.name, call.args.as_ref().map(|a| a.to_string()).unwrap_or_default()), why),
+            };
+            self.steps += 1;
+            let n = self.steps;
+            self.save(|db, id, now| db.execute("INSERT INTO task_step (task, n, what, state, result, started_ms) VALUES (?1, ?2, ?3, 'acting', '', ?4)", params![id, n, what, now]))?;
+            self.to(State::Acting, &what, "")?;
+            if self.c.stopped() {
+                // Stopped while the step was being saved: it is not started.
+                self.step_ended(n, "not started", "")?;
+                return Err(End::stopped());
             }
-        };
-        self.steps += 1;
-        let n = self.steps;
-        self.save(|db, id, now| db.execute("INSERT INTO task_step (task, n, what, state, result, started_ms) VALUES (?1, ?2, ?3, 'acting', '', ?4)", params![id, n, what, now]))?;
-        self.to(State::Acting, &what, "")?;
-        if self.c.stopped() {
-            // Stopped while the step was being saved: it is not started.
-            self.step_ended(n, "not started", "")?;
-            return Err(End::stopped());
+            let mut saved = Ok(());
+            let outcome = hands.act(call, yes.as_ref(), &mut || saved = self.to(State::Checking, &what, ""));
+            let (state, short) = match &outcome {
+                Outcome::Done { short, verified: Some(false), .. } => ("not confirmed", short.clone()),
+                Outcome::Done { short, .. } => ("done", short.clone()),
+                Outcome::Failed { short, .. } => ("failed", short.clone()),
+                Outcome::Touched { short } => ("stopped", short.clone()),
+                Outcome::Behind { app } => ("not started", format!("Windows keeps {app} behind another window. Click it, then Continue.")),
+            };
+            self.step_ended(n, state, &short)?;
+            saved?;
+            match outcome {
+                Outcome::Done { content, verified, .. } => {
+                    if let Some(v) = verified {
+                        self.last = Some((what.clone(), v));
+                    }
+                    self.failures.remove(&what);
+                    return Ok(Ok(if verified == Some(false) { format!("{content}\nEsyPilot could not confirm in the app that this worked.") } else { content }));
+                }
+                Outcome::Failed { content, .. } => {
+                    self.last = Some((what.clone(), false));
+                    return self.failed(what, content);
+                }
+                Outcome::Touched { .. } => {
+                    self.last = Some((what, false));
+                    self.wait(State::Paused, &short, &short)?;
+                    return Ok(Err("The person used the keyboard or mouse, or another window came forward, so this step stopped part-way. Look at the window again before going on.".into()));
+                }
+                // The click on Continue gives EsyPilot the right to bring the window forward. Then the same step again,
+                // checked again; nothing had been done.
+                Outcome::Behind { .. } => {
+                    self.wait(State::Paused, &short, &short)?;
+                }
+            }
         }
-        let mut saved = Ok(());
-        let outcome = hands.act(call, &mut || saved = self.to(State::Checking, &what, ""));
-        let (state, short, verified, back) = match outcome {
-            Outcome::Done { short, content, verified: true } => ("done", short, true, Ok(content)),
-            Outcome::Done { short, content, verified: false } => ("not confirmed", short, false, Ok(format!("{content}\nEsyPilot could not confirm in the app that this worked."))),
-            Outcome::Failed { short } => ("failed", short.clone(), false, Err(short)),
-            Outcome::Touched { short } => ("stopped", short, false, Err("The person used the keyboard or mouse, so this step stopped part-way. Look at the window again before going on.".into())),
-        };
-        self.last = Some((what, verified));
-        self.step_ended(n, state, &short)?;
-        saved?;
-        if state == "stopped" {
-            self.wait(State::Paused, &short, &short)?;
+    }
+
+    /// A step that did not work, for the model to react to. The second time in a row the person decides whether to go on.
+    fn failed(&mut self, what: String, why: String) -> Result<Result<String, String>, End> {
+        let n = self.failures.entry(what).or_insert(0);
+        *n += 1;
+        if *n >= 2 {
+            *n = 0;
+            self.wait(State::Paused, "The same step did not work twice.", "The same step did not work twice.")?;
         }
-        Ok(back)
+        Ok(Err(why))
     }
 
     /// "Done" only if the last step was confirmed in the app, or if nothing had to be done.

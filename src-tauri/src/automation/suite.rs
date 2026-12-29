@@ -263,9 +263,9 @@ pub fn run(app: AppHandle, out: PathBuf) {
         let permits = {
             let st = app.state::<crate::Shared>();
             let db = st.db.lock().unwrap();
-            let _ = permits::grant_app(&db, "powershell.exe"); // the fixture runs as powershell.exe, in this test's own data folder
-            let _ = permits::grant_folder(&db, &scratch, false);
-            permits::Permits::load(&db)
+            let _ = permits::grant_app(&db, "powershell.exe", ""); // the fixture runs as powershell.exe, in this test's own data folder
+            let _ = permits::grant_folder(&db, &scratch, false, "");
+            permits::Permits::load(&db, "")
         };
         if let Some(c) = app.state::<crate::Shared>().cursor.clone() {
             tools::set_sink(move |e| if let tools::ActionEvent::Started { rect, .. } = e {
@@ -303,7 +303,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                         let open = docs.as_ref().map(|x| act(x, tools::Action::Expand(true)));
                         let shut = docs.as_ref().map(|x| act(x, tools::Action::Expand(false)));
                         add!("tool_expand_collapse_verified", Some(open.as_ref().is_some_and(|r| r.as_ref().is_ok_and(|d| d.verified)) && shut.as_ref().is_some_and(|r| r.as_ref().is_ok_and(|d| d.verified))), format!("expand: {open:?}; collapse: {shut:?}"));
-                        let menu = tools::navigate_menu(&permits, fx.pid, vec!["File".into(), "Recent".into(), "Report.txt".into()], tools::Expect::TextChanges(status.clone()), None);
+                        let menu = tools::navigate_menu(&permits, h, vec!["File".into(), "Recent".into(), "Report.txt".into()], tools::Expect::TextChanges(status.clone()), None);
                         add!("tool_navigate_menu_verified", Some(menu.as_ref().is_ok_and(|d| d.verified && d.observed.ends_with("Opened Report.txt"))), format!("{menu:?}"));
                         let f = act(&sel("name"), tools::Action::Focus);
                         let which = tools::focused_control(fx.pid);
@@ -345,16 +345,16 @@ pub fn run(app: AppHandle, out: PathBuf) {
                     (Ok(sa), Ok(sb)) => {
                         let sel = |s: &snapshot::Snapshot, aid: &str| s.by_automation_id(aid).map(|(_, x)| x.clone()).unwrap();
                         let text = "Hello, Zoë – 東京 🙂";
-                        let t1 = input::type_text(&permits, &sel(&sa, "name"), text);
+                        let t1 = input::type_text(&permits, &sel(&sa, "name"), text, None);
                         add!("keys_type_unicode_reads_back", Some(t1.as_ref().is_ok_and(|d| d.verified && d.observed == text)), format!("{t1:?}"));
-                        let k = input::press_keys(&permits, &sel(&sa, "name"), "Shift+Home");
-                        let t2 = input::type_text(&permits, &sel(&sa, "name"), "X");
+                        let k = input::press_keys(&permits, &sel(&sa, "name"), "Shift+Home", None);
+                        let t2 = input::type_text(&permits, &sel(&sa, "name"), "X", None);
                         add!("keys_chord_then_type", Some(k.is_ok() && t2.as_ref().is_ok_and(|d| d.observed == "X")), format!("Shift+Home: {k:?}; then typing X: {t2:?}"));
                         let multi = "line one\nline two";
-                        let t3 = input::type_text(&permits, &sel(&sa, "notes"), multi);
+                        let t3 = input::type_text(&permits, &sel(&sa, "notes"), multi, None);
                         add!("keys_type_line_breaks", Some(t3.as_ref().is_ok_and(|d| d.verified)), format!("{t3:?}"));
-                        let pw = input::type_text(&permits, &sel(&sa, "secret"), "x");
-                        let enter = input::press_keys(&permits, &sel(&sa, "risk_send"), "Enter");
+                        let pw = input::type_text(&permits, &sel(&sa, "secret"), "x", None);
+                        let enter = input::press_keys(&permits, &sel(&sa, "risk_send"), "Enter", None);
                         add!("keys_refuse_password_and_enter_on_send", Some(matches!(pw, Err(ToolError::PasswordField(_))) && matches!(enter, Err(ToolError::Denied(_)))), format!("password: {pw:?}; Enter on Send: {enter:?}"));
                         // The input gate (Milestone 2 review): the test changes the foreground window, or the focus inside the
                         // target, while typing, and checks that nothing reaches anywhere but the target.
@@ -390,7 +390,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                         let switch_trial = |observe: bool| {
                             for x in [&a_notes, &b_name, &b_notes] { clear(x); }
                             let switcher = when_typing(a_notes.clone(), Box::new(move || apps::focus_window(windows::hwnd(bh))));
-                            let (r, c) = input::type_text_with(&permits, &a_notes, &digits, observe, std::time::Duration::from_millis(2));
+                            let (r, c) = input::type_text_with(&permits, &a_notes, &digits, observe, std::time::Duration::from_millis(2), None);
                             let switched = switcher.join().unwrap_or(false);
                             let (in_a, in_b) = (read(&a_notes), read(&b_name) + &read(&b_notes));
                             (switched, r, c, in_a, in_b)
@@ -429,7 +429,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                             // fixture's own timer cannot fire while it is busy with typing).
                             let to = a_notes.clone();
                             let mover = when_typing(a_name.clone(), Box::new(move || uia::call(std::time::Duration::from_secs(2), move |u| unsafe { snapshot::find_again(u, &to).map(|(e, _)| e.SetFocus().is_ok()) }).unwrap_or(false)));
-                            let (r, c) = input::type_text_with(&permits, &a_name, &digits, false, std::time::Duration::from_millis(2));
+                            let (r, c) = input::type_text_with(&permits, &a_name, &digits, false, std::time::Duration::from_millis(2), None);
                             let asked = mover.join().unwrap_or(false);
                             // Where the focus really is afterwards (the call that moved it can report a timeout while the
                             // app is busy taking characters, yet still move it).
@@ -480,7 +480,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                             for k in 1..=3 {
                                 clear(&a_notes);
                                 let h = when_typing(a_notes.clone(), helper(kind));
-                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2));
+                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2), None);
                                 let sent = h.join().unwrap_or(false);
                                 let run = last_run();
                                 let field = read(&a_notes);
@@ -526,7 +526,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                                     }
                                     ok
                                 }));
-                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2));
+                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(2), None);
                                 let off = h.join().unwrap_or(false);
                                 let restored = switch(false);
                                 let (t_off, typed_off) = *removed_at.lock().unwrap();
@@ -554,10 +554,10 @@ pub fn run(app: AppHandle, out: PathBuf) {
                             }
                             clear(&a_notes);
                             let off = switch(true);
-                            let refused = input::type_text(&permits, &a_notes, "abc");
+                            let refused = input::type_text(&permits, &a_notes, "abc", None);
                             let restored = switch(false);
                             let field = read(&a_notes);
-                            let again = input::type_text(&permits, &a_notes, "ok");
+                            let again = input::type_text(&permits, &a_notes, "ok", None);
                             add!(missing_name, Some(off && restored && matches!(refused, Err(ToolError::CannotWatch(_))) && field.is_empty() && again.as_ref().is_ok_and(|d| d.verified)),
                                 format!("{what} off {off}: {refused:?}; the field held {field:?}; {what} back {restored}, then typing: {again:?}"));
                         }
@@ -621,7 +621,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                                     }
                                     installed
                                 }));
-                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(4));
+                                let (r, c) = input::type_text_with(&permits, &a_notes, &digits, false, std::time::Duration::from_millis(4), None);
                                 let installed = h.join().unwrap_or(false);
                                 let [hook, raw] = *SWALLOWED.lock().unwrap();
                                 let run = last_run();
@@ -643,19 +643,19 @@ pub fn run(app: AppHandle, out: PathBuf) {
                             unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.map(|_| (p.x, p.y)).ok()
                         };
                         let p0 = pointer();
-                        let refused = input::click(&permits, &sel(&sa, "apply"));
+                        let refused = input::click(&permits, &sel(&sa, "apply"), None);
                         let p1 = pointer();
                         std::thread::sleep(std::time::Duration::from_millis(300));
                         let still = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         add!("mouse_click_refused_without_the_persons_ok", Some(matches!(refused, Err(ToolError::Denied(ref m)) if m.contains("mouse pointer")) && p0.is_some() && p0 == p1 && still == before),
                             format!("{refused:?}; pointer {p0:?} then {p1:?}; status {before:?} then {still:?}"));
                         let lent = permits::Permits { pointer: true, ..permits.clone() };
-                        let c = input::click(&lent, &sel(&sa, "apply"));
+                        let c = input::click(&lent, &sel(&sa, "apply"), None);
                         std::thread::sleep(std::time::Duration::from_millis(300));
                         let after = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         add!("mouse_click_and_pointer_returns", Some(c.as_ref().is_ok_and(|(_, back)| *back) && after != before && after.starts_with("Applied")),
                             format!("{c:?}; status {before:?} then {after:?}"));
-                        let enter_click = input::click(&lent, &sel(&sa, "risk_delete"));
+                        let enter_click = input::click(&lent, &sel(&sa, "risk_delete"), None);
                         add!("mouse_refuses_consequential", Some(matches!(enter_click, Err(ToolError::Denied(_)))), format!("{enter_click:?}"));
                     }
                     (x, y) => add!("keys_type_unicode_reads_back", Some(false), format!("{:?} {:?}", x.err(), y.err())),
@@ -694,12 +694,12 @@ pub fn run(app: AppHandle, out: PathBuf) {
         let made = [root.join("Q3 report.txt"), root.join("2026").join("December").join("report final.docx"), root.join("notes.txt"), root.join("2026").join("budget.xlsx")]
             .iter().all(|p| p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(p, "EsyPilot automation test").is_ok());
         let t = Instant::now();
-        let found = files::search(&permits, &root, "report", 50);
+        let found = files::search(&permits, &root, "report", &[], 50);
         let names: Vec<String> = found.as_ref().map(|s| { let mut v: Vec<_> = s.found.iter().map(|f| f.path.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect(); v.sort(); v }).unwrap_or_default();
         add!("files_search_in_granted_folder", Some(made && names == ["Q3 report.txt", "report final.docx"] && found.as_ref().is_ok_and(|s| s.complete)),
             format!("found {names:?} in {} ms, {} entries looked at", t.elapsed().as_millis(), found.as_ref().map_or(0, |s| s.visited)));
         let windir = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
-        let outside = files::search(&permits, &windir, "notepad", 5);
+        let outside = files::search(&permits, &windir, "notepad", &[], 5);
         let script = root.join("run.cmd");
         let _ = std::fs::write(&script, "echo EsyPilot test");
         let open_script = files::may_open(&permits, &script);
@@ -749,6 +749,8 @@ pub fn run(app: AppHandle, out: PathBuf) {
             add!("real_apps", None, "not requested (add --real-apps / measure.ps1 -RealApps)".to_string());
         }
 
+        let db = app.state::<crate::Shared>().db.clone();
+        checks.extend(crate::agent::tools_test(&db, &scratch)); // Milestone 4, step 3
         diagnostic_witnesses(&scratch, &mut checks);
         data_isolation(&scratch, &mut checks);
         // Milestone 4, step 1 (D-050): after a key press in another program's window Windows refuses to bring a window
@@ -760,6 +762,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 let c = super::front::refused_types_nothing(&permits, [a.hwnd, b.hwnd]);
                 checks.push(Check { name: c.name, pass: c.pass, detail: format!("helper's Shift: {:?}; {}", sent.map(|s| s.code()), c.detail) });
+                checks.push(crate::agent::behind_test(&db, [&a, &b]));
                 a.close();
                 b.close();
             }
@@ -789,8 +792,8 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
         let permits = {
             let st = app.state::<crate::Shared>();
             let db = st.db.lock().unwrap();
-            let _ = permits::grant_app(&db, "powershell.exe"); // the fixture, in this test's own data folder
-            permits::Permits::load(&db)
+            let _ = permits::grant_app(&db, "powershell.exe", ""); // the fixture, in this test's own data folder
+            permits::Permits::load(&db, "")
         };
         let ask = |text: &str| {
             use ::windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDOK, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST};
@@ -903,7 +906,7 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
                                 }
                                 let t = Instant::now();
                                 let watch = super::diagnose::Watch::start(Some(&witness));
-                                let (r, c) = input::type_text_with(&permits, &notes, &digits, false, std::time::Duration::from_millis(60));
+                                let (r, c) = input::type_text_with(&permits, &notes, &digits, false, std::time::Duration::from_millis(60), None);
                                 let secs = t.elapsed().as_secs_f32();
                                 let timeline = record(&format!("{name}_attempt_{attempt}"), watch.finish());
                                 let run = input::LAST_RUN.lock().map(|x| x.clone()).unwrap_or(None);

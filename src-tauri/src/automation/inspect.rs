@@ -10,7 +10,7 @@ use std::time::Duration;
 
 /// Roles whose names are interface labels, kept as they are. Every other name, and every value, is redacted.
 /// Known gap: a button can carry content as its label (Explorer's address bar buttons are folder names).
-const LABEL_ROLES: &[&str] = &[
+pub const LABEL_ROLES: &[&str] = &[
     "button", "split button", "menu", "menu bar", "menu item", "check box", "radio button", "combo box", "tool bar", "tab",
     "header", "header item", "scroll bar", "slider", "spinner", "progress bar", "separator", "thumb", "group", "app bar",
 ];
@@ -73,7 +73,7 @@ mod tests {
 
     fn node(role: &'static str, name: &str, aid: &str, value: Option<&str>) -> snapshot::Node {
         snapshot::Node { id: String::new(), depth: 0, role, name: name.into(), automation_id: aid.into(), class: String::new(), rect: [0; 4],
-            enabled: true, offscreen: false, focused: false, password: false, patterns: vec![], value: value.map(str::to_string) }
+            enabled: true, offscreen: false, focused: false, password: false, patterns: vec![], value: value.map(str::to_string), state: None }
     }
 
     #[test]

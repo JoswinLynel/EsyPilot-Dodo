@@ -249,8 +249,8 @@ fn experiment(app: &AppHandle, out: &std::path::Path, checks: &mut Vec<Check>) -
         let permits = {
             let s = app.state::<crate::Shared>();
             let db = s.db.lock().unwrap();
-            let _ = permits::grant_app(&db, "powershell.exe"); // the test windows, in this test's own data folder
-            permits::Permits::load(&db)
+            let _ = permits::grant_app(&db, "powershell.exe", ""); // the test windows, in this test's own data folder
+            permits::Permits::load(&db, "")
         };
         checks.push(refused_types_nothing(&permits, lab.windows));
     }
@@ -392,8 +392,8 @@ pub fn refused_types_nothing(permits: &permits::Permits, windows: [HWND; 2]) -> 
     }
     let back = &notes[1 - at];
     let tried = [
-        ("type", input::type_text(permits, back, "never")),
-        ("keys", input::press_keys(permits, back, "Shift+Home")),
+        ("type", input::type_text(permits, back, "never", None)),
+        ("keys", input::press_keys(permits, back, "Shift+Home", None)),
         ("focus", tools::act(permits, back, tools::Action::Focus, None)),
     ];
     let same = input::front() == before;

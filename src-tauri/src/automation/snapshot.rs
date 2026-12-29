@@ -31,6 +31,8 @@ pub struct Node {
     pub patterns: Vec<&'static str>,
     /// The control's value, cut to `MAX_TEXT`. Never read for password fields.
     pub value: Option<String>,
+    /// "on", "off", "partly on", "selected" or "not selected", for controls that have such a state.
+    pub state: Option<&'static str>,
 }
 
 /// How an element is found again: runtime id first, then automation id, then name and type, then index path.
@@ -63,9 +65,6 @@ impl Snapshot {
     pub fn by_automation_id(&self, aid: &str) -> Option<(&Node, &Selector)> {
         let i = self.nodes.iter().position(|n| n.automation_id == aid)?;
         Some((&self.nodes[i], &self.selectors[i]))
-    }
-    pub fn selector(&self, id: &str) -> Option<&Selector> {
-        self.nodes.iter().position(|n| n.id == id).map(|i| &self.selectors[i])
     }
 }
 
@@ -134,12 +133,28 @@ unsafe fn cached_runtime_id(uia: &IUIAutomation2, e: &IUIAutomationElement) -> V
     out
 }
 
+/// Whether a control read with `read_tree` is ticked or selected; None if it has no such state.
+pub fn state(el: &IUIAutomationElement) -> Option<&'static str> {
+    let has = |p| unsafe { el.GetCachedPattern(p) }.is_ok_and(|u| !u.as_raw().is_null());
+    let value = |p| unsafe { el.GetCachedPropertyValue(p) }.ok();
+    if has(UIA_TogglePatternId) {
+        let on = i32::try_from(&value(UIA_ToggleToggleStatePropertyId)?).ok()?;
+        return Some(if on == ToggleState_On.0 { "on" } else if on == ToggleState_Off.0 { "off" } else { "partly on" });
+    }
+    if has(UIA_SelectionItemPatternId) {
+        let on = bool::try_from(&value(UIA_SelectionItemIsSelectedPropertyId)?).ok()?;
+        return Some(if on { "selected" } else { "not selected" });
+    }
+    None
+}
+
 fn request(uia: &IUIAutomation2) -> windows::core::Result<IUIAutomationCacheRequest> {
     unsafe {
         let req = uia.CreateCacheRequest()?;
         for p in [
             UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_BoundingRectanglePropertyId,
             UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_HasKeyboardFocusPropertyId, UIA_IsPasswordPropertyId, UIA_RuntimeIdPropertyId,
+            UIA_ToggleToggleStatePropertyId, UIA_SelectionItemIsSelectedPropertyId,
         ] {
             req.AddProperty(p)?;
         }
@@ -276,6 +291,7 @@ pub fn take(uia: &IUIAutomation2, hwnd: isize) -> Result<Snapshot, ToolError> {
             password,
             patterns,
             value,
+            state: state(el),
         });
         selectors.push(Selector {
             hwnd, pid, runtime_id: r.runtime_id.clone(), automation_id: r.automation_id.clone(), name: r.name.clone(), control_type: r.control_type, path: r.path.clone(),
@@ -293,7 +309,10 @@ pub enum FoundBy {
 /// Finds an element again before acting on it: by runtime id, else by its selector if exactly one element matches.
 /// Zero or several matches is `Stale`, and nothing is touched.
 pub fn find_again(uia: &IUIAutomation2, sel: &Selector) -> Result<(IUIAutomationElement, FoundBy), ToolError> {
-    let raw = read_tree(uia, sel.hwnd, MAX_DEPTH)?;
+    find_in(&read_tree(uia, sel.hwnd, MAX_DEPTH)?, sel)
+}
+
+pub fn find_in(raw: &[Raw], sel: &Selector) -> Result<(IUIAutomationElement, FoundBy), ToolError> {
     if !sel.runtime_id.is_empty() {
         if let Some(r) = raw.iter().find(|r| r.runtime_id == sel.runtime_id) {
             return Ok((r.el.clone(), FoundBy::RuntimeId));

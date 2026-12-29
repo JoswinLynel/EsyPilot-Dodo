@@ -1,6 +1,6 @@
 //! The control tools (Milestone 2 plan, section 5): every action finds its element again, is classified on the concrete
 //! target, checked against the person's grants, shown to the agent cursor, done through a UI Automation pattern, and
-//! read back. Consequential actions need an `Approval`, and nothing in Milestone 2 can create one.
+//! read back. Consequential actions need an `Approval`. Which other actions the person is asked about is `agent::rules`.
 use super::error::ToolError;
 use super::permits::Permits;
 use super::snapshot::{self, FoundBy, Selector};
@@ -24,10 +24,78 @@ pub enum Risk {
     NotAllowed,
 }
 
-/// The person's approval of one consequential action. Its field is private and there is no constructor: the approval
-/// card arrives in Milestone 4, so in Milestone 2 nothing can approve anything.
+/// The person's yes to one action, bound to what the card showed (D-012): the control's label and everything filled in,
+/// ticked or selected in its window. It is compared again just before the action, and a yes to anything else is no yes.
+#[derive(Clone, Copy, Debug)]
 pub struct Approval {
-    _sealed: (),
+    stamp: u64,
+}
+
+impl Approval {
+    /// Only for `agent::tools`, once the person has said yes to the card with this stamp.
+    pub fn of(stamp: u64) -> Self {
+        Approval { stamp }
+    }
+
+    pub fn holds(&self, label: &str, raw: &[snapshot::Raw]) -> Result<(), ToolError> {
+        if stamp(label, &filled(raw)) == self.stamp { Ok(()) } else { Err(ToolError::Denied("the window changed after you approved this, so nothing was done".into())) }
+    }
+}
+
+pub fn stamp(label: &str, filled: &[(String, String)]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    (label, filled).hash(&mut h);
+    h.finish()
+}
+
+/// What is filled in, ticked and selected in a window: labels and contents. Never password fields.
+fn filled(raw: &[snapshot::Raw]) -> Vec<(String, String)> {
+    let typed = [UIA_EditControlTypeId.0, UIA_DocumentControlTypeId.0, UIA_ComboBoxControlTypeId.0];
+    raw.iter().filter_map(|r| {
+        if unsafe { r.el.CachedIsPassword() }.is_ok_and(|b| b.as_bool()) {
+            return None;
+        }
+        if typed.contains(&r.control_type) {
+            return Some((r.name.clone(), unsafe { text_upto(&r.el, 100_000) }));
+        }
+        snapshot::state(&r.el).filter(|s| *s != "not selected").map(|s| (r.name.clone(), s.to_string()))
+    }).collect()
+}
+
+/// A control as it is now, before anything is done to it: what the asking rules and the card need.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub target: Target,
+    pub text: String,
+    /// It has the keyboard focus with nothing selected in it, so typing adds and replaces nothing.
+    pub at_caret: bool,
+    pub filled: Vec<(String, String)>,
+    /// The plain texts of its window, such as a dialog's question.
+    pub around: Vec<String>,
+}
+
+pub fn look(permits: &Permits, sel: &Selector) -> Result<Seen, ToolError> {
+    let (permits, sel) = (permits.clone(), sel.clone());
+    uia::call(DEADLINE, move |u| unsafe {
+        let raw = snapshot::read_tree(u, sel.hwnd, snapshot::MAX_DEPTH)?;
+        let (el, _) = snapshot::find_in(&raw, &sel)?;
+        let target = target_of(&el, sel.pid);
+        gate(&permits, &sel, &Kind::Read, &target, false)?;
+        let unselected = || {
+            let ranges = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)?.GetSelection()?;
+            (0..ranges.Length()?).try_fold(true, |all, i| Ok::<_, windows::core::Error>(all && ranges.GetElement(i)?.GetText(1)?.is_empty()))
+        };
+        let at_caret = el.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()) && unselected().unwrap_or(false);
+        let around = raw.iter().filter(|r| r.control_type == UIA_TextControlTypeId.0).map(|r| r.name.clone()).collect();
+        Ok(Seen { target, text: text_of(&el), at_caret, filled: filled(&raw), around })
+    })
+}
+
+/// What is filled in, ticked and selected in a window, for a card about a menu command.
+pub fn look_at_window(permits: &Permits, hwnd: isize) -> Result<Vec<(String, String)>, ToolError> {
+    app_allowed(permits, hwnd)?;
+    uia::call(DEADLINE, move |u| Ok(filled(&snapshot::read_tree(u, hwnd, snapshot::MAX_DEPTH)?)))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +225,10 @@ const DEADLINE: Duration = Duration::from_secs(6);
 
 /// Text of an element: its value, else its document text, else its name. Never for password fields.
 pub unsafe fn text_of(el: &IUIAutomationElement) -> String {
+    unsafe { text_upto(el, 4096) }
+}
+
+unsafe fn text_upto(el: &IUIAutomationElement, max: i32) -> String {
     unsafe {
         if el.CurrentIsPassword().is_ok_and(|b| b.as_bool()) {
             return String::new();
@@ -167,7 +239,7 @@ pub unsafe fn text_of(el: &IUIAutomationElement) -> String {
             }
         }
         if let Ok(t) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
-            if let Ok(s) = t.DocumentRange().and_then(|r| r.GetText(4096)) {
+            if let Ok(s) = t.DocumentRange().and_then(|r| r.GetText(max)) {
                 return s.to_string();
             }
         }
@@ -189,11 +261,8 @@ pub fn target_of(el: &IUIAutomationElement, pid: u32) -> Target {
 }
 
 /// The checks every action passes before it runs: the app is granted, the risk allows it, the control is enabled.
-pub fn gate(permits: &Permits, pid: u32, kind: &Kind, t: &Target, approved: bool) -> Result<Risk, ToolError> {
-    let image = wins::process_info(pid).0;
-    if !permits.app(&image) {
-        return Err(ToolError::Denied(format!("EsyPilot has not been allowed to use {}", if t.app.is_empty() { "this app" } else { &t.app })));
-    }
+pub fn gate(permits: &Permits, sel: &Selector, kind: &Kind, t: &Target, approved: bool) -> Result<Risk, ToolError> {
+    app_allowed(permits, sel.hwnd)?;
     match classify(kind, t) {
         Risk::NotAllowed if t.password => Err(ToolError::PasswordField("EsyPilot never types into or reads password fields".into())),
         Risk::NotAllowed => Err(ToolError::Denied("this action is not allowed".into())),
@@ -201,6 +270,11 @@ pub fn gate(permits: &Permits, pid: u32, kind: &Kind, t: &Target, approved: bool
             "\"{}\" has an effect outside this window, so it needs your approval first", if t.name.is_empty() { &t.automation_id } else { &t.name }))),
         r => Ok(r),
     }
+}
+
+pub fn app_allowed(permits: &Permits, hwnd: isize) -> Result<(), ToolError> {
+    let app = super::apps::identity(hwnd);
+    if permits.app(&app) { Ok(()) } else { Err(ToolError::Denied(format!("EsyPilot has not been allowed to use {}", if app.is_empty() { "this app" } else { &app }))) }
 }
 
 fn poll(within: Duration, mut f: impl FnMut() -> bool) -> bool {
@@ -235,17 +309,21 @@ fn kind_of(a: &Action) -> Kind {
 /// Runs one control action on the element `sel` and reads back its effect.
 pub fn act(permits: &Permits, sel: &Selector, action: Action, approval: Option<&Approval>) -> Result<Done, ToolError> {
     let (permits, sel_c) = (permits.clone(), sel.clone());
-    let approved = approval.is_some();
+    let approval = approval.copied();
     uia::call(DEADLINE, move |u| {
-        let (el, found_by) = snapshot::find_again(u, &sel_c)?;
-        run_on(u, &permits, &sel_c, &el, found_by, action, approved)
+        let raw = snapshot::read_tree(u, sel_c.hwnd, snapshot::MAX_DEPTH)?;
+        let (el, found_by) = snapshot::find_in(&raw, &sel_c)?;
+        if let Some(a) = approval {
+            a.holds(&target_of(&el, sel_c.pid).name, &raw)?;
+        }
+        run_on(u, &permits, &sel_c, &el, found_by, action, approval.is_some())
     })
 }
 
 fn run_on(u: &IUIAutomation2, permits: &Permits, sel: &Selector, el: &IUIAutomationElement, found_by: FoundBy, action: Action, approved: bool) -> Result<Done, ToolError> {
     let kind = kind_of(&action);
     let t = target_of(el, sel.pid);
-    let risk = gate(permits, sel.pid, &kind, &t, approved)?;
+    let risk = gate(permits, sel, &kind, &t, approved)?;
     if kind != Kind::Read && !unsafe { el.CurrentIsEnabled() }.is_ok_and(|b| b.as_bool()) {
         return Err(ToolError::Disabled(format!("\"{}\" is disabled", t.name)));
     }
@@ -286,7 +364,9 @@ unsafe fn perform(u: &IUIAutomation2, sel: &Selector, el: &IUIAutomationElement,
                 }
                 v.SetValue(&BSTR::from(text.as_str()))?;
                 let got = v.CurrentValue().map(|b| b.to_string()).unwrap_or_default();
-                Ok((got == text, got, "value pattern"))
+                // Apps keep their own kind of line break.
+                let lines = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+                Ok((lines(&got) == lines(&text), got, "value pattern"))
             }
             Action::Invoke(expect) => {
                 let p: IUIAutomationInvokePattern = el.GetCurrentPatternAs(UIA_InvokePatternId)
@@ -385,16 +465,22 @@ unsafe fn press(el: &IUIAutomationElement, p: &IUIAutomationInvokePattern) -> Re
     }
 }
 
-/// Opens a menu path such as ["File", "Recent", "Report.txt"] in the app's windows and presses the last item.
-pub fn navigate_menu(permits: &Permits, pid: u32, path: Vec<String>, expect: Expect, approval: Option<&Approval>) -> Result<Done, ToolError> {
+/// Opens a menu path such as ["File", "Recent", "Report.txt"] in this window and presses the last item.
+pub fn navigate_menu(permits: &Permits, hwnd: isize, path: Vec<String>, expect: Expect, approval: Option<&Approval>) -> Result<Done, ToolError> {
     let permits = permits.clone();
+    let approval = approval.copied();
     let approved = approval.is_some();
     uia::call(Duration::from_secs(10), move |u| {
+        let pid = wins::pid_of(wins::hwnd(hwnd));
+        if let Some(a) = approval {
+            a.holds(&path.join(" > "), &snapshot::read_tree(u, hwnd, snapshot::MAX_DEPTH)?)?;
+        }
         let clean = |s: &str| s.replace('&', "").trim().to_lowercase();
         for (i, step) in path.iter().enumerate() {
             let mut hit = None;
             let found = poll(Duration::from_secs(2), || {
-                for w in wins::of_process(pid) {
+                // An open menu is a window of its own, without a title. The app's other windows have the same menus.
+                for w in wins::of_process(pid).into_iter().filter(|w| w.hwnd == hwnd || (i > 0 && w.title.is_empty())) {
                     if let Ok(raw) = snapshot::read_tree(u, w.hwnd, snapshot::MAX_DEPTH) {
                         if let Some(r) = raw.into_iter().find(|r| r.control_type == UIA_MenuItemControlTypeId.0 && clean(&r.name) == clean(step)) {
                             let sel = Selector { hwnd: w.hwnd, pid, runtime_id: r.runtime_id, automation_id: r.automation_id, name: r.name, control_type: r.control_type, path: r.path };
