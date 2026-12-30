@@ -64,7 +64,7 @@ fn done(_: &ToolCall) -> Outcome {
 }
 
 fn card(shown: &str, permission: bool) -> Card {
-    Card { shown: shown.into(), kept: "Send".into(), permission, stamp: 0 }
+    Card { title: shown.into(), kept: "Send".into(), permission, ..Card::default() }
 }
 
 fn until(c: &Control, state: State) -> View {
@@ -80,7 +80,7 @@ type Did = Arc<Mutex<Vec<String>>>;
 
 fn begin(db: &Arc<Mutex<Connection>>, script: Script, limits: Limits, check: impl FnMut(&ToolCall) -> Check + Send + 'static, act: impl FnMut(&ToolCall) -> Outcome + Send + 'static) -> (Arc<Control>, Did) {
     let did = Did::default();
-    (start(db.clone(), "Request", Box::new(script), Box::new(Told { check, act, did: did.clone() }), limits).unwrap(), did)
+    (start(db.clone(), "Request", false, Box::new(script), Box::new(Told { check, act, did: did.clone() }), limits).unwrap(), did)
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn touching_the_keyboard_pauses_the_task() {
     while c.view().state != State::Paused && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(c.view().note, "You pressed a key.");
+    assert!(c.view().note.starts_with("You pressed a key.\n") && c.view().steps[0].state == "stopped");
     assert!(c.answer(c.view().card, Said::Yes));
     assert_eq!(ends(&c), State::Failed, "the last step was not confirmed");
     assert_eq!(*did.lock().unwrap(), ["type"], "what was planned after it is not done");
@@ -336,7 +336,7 @@ fn a_window_windows_keeps_back_pauses_and_then_the_step_is_done() {
         if tries == 1 { Outcome::Behind { app: "Excel".into() } } else { done(x) }
     });
     let v = until(&c, State::Paused);
-    assert!(v.note.contains("Windows keeps Excel behind"));
+    assert!(v.note.contains("Excel is behind another window") && v.ask.is_some_and(|a| a.needs_you && a.yes == "Bring Excel forward" && a.no.is_empty()));
     assert!(c.answer(v.card, Said::Yes));
     assert_eq!(ends(&c), State::Done);
     assert_eq!(*did.lock().unwrap(), ["type", "type"]);

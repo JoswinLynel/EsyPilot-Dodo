@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-dismiss"
+description = "Enables the task_dismiss command without any pre-configured scope."
+commands.allow = ["task_dismiss"]
+
+[[permission]]
+identifier = "deny-task-dismiss"
+description = "Denies the task_dismiss command without any pre-configured scope."
+commands.deny = ["task_dismiss"]

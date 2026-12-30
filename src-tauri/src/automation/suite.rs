@@ -263,7 +263,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
         let permits = {
             let st = app.state::<crate::Shared>();
             let db = st.db.lock().unwrap();
-            let _ = permits::grant_app(&db, "powershell.exe", ""); // the fixture runs as powershell.exe, in this test's own data folder
+            let _ = permits::grant_app(&db, "powershell.exe", "", ""); // the fixture runs as powershell.exe, in this test's own data folder
             let _ = permits::grant_folder(&db, &scratch, false, "");
             permits::Permits::load(&db, "")
         };
@@ -792,7 +792,7 @@ pub fn interrupt(app: AppHandle, out: PathBuf) {
         let permits = {
             let st = app.state::<crate::Shared>();
             let db = st.db.lock().unwrap();
-            let _ = permits::grant_app(&db, "powershell.exe", ""); // the fixture, in this test's own data folder
+            let _ = permits::grant_app(&db, "powershell.exe", "", ""); // the fixture, in this test's own data folder
             permits::Permits::load(&db, "")
         };
         let ask = |text: &str| {

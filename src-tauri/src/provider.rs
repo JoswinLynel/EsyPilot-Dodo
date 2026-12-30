@@ -11,6 +11,11 @@ use tokio::sync::watch;
 
 /// The one provider offered so far. OpenAI joins when there is a key to test it with (D-040).
 const SERVICE: Service = Service::Gemini;
+
+/// The provider in use, as permissions are kept for it.
+pub fn id() -> &'static str {
+    SERVICE.id()
+}
 /// Google's own choice for everyday tools and tasks (its "Choosing a model" page, 25 December 2026).
 const RECOMMENDED: &str = "gemini-3.8-flash"; // the owner's choice, to keep costs low
 const KEYS_PAGE: &str = "https://aistudio.google.com/api-keys";

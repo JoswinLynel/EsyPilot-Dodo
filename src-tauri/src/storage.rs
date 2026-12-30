@@ -29,6 +29,8 @@ const MIGRATIONS: &[&str] = &[
     // 6: Milestone 4, a permission belongs to the provider named on its card (D-046)
     "ALTER TABLE app_grants ADD COLUMN provider TEXT NOT NULL DEFAULT '';
      ALTER TABLE folder_grants ADD COLUMN provider TEXT NOT NULL DEFAULT '';",
+    // 7: Milestone 4, the app's name as its card gave it, for the list in Settings
+    "ALTER TABLE app_grants ADD COLUMN name TEXT NOT NULL DEFAULT '';",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

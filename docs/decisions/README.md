@@ -61,6 +61,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-055 | One paid test mode may read the person's saved key, and reaches only test windows | Accepted (owner agreed to the paid tests, 29 Dec) |
 | D-056 | A new text named after a press can confirm it, and the person is shown which | Accepted; reported to the owner with step 4 |
 | D-057 | Tasks use `low` reasoning on 3.8 Flash | Accepted, as planned |
+| D-058 | How the panel and its cards behave: "For this task" first, a card never takes the keyboard, up to 560 px, the request put back | Accepted (owner, 30 Dec) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -326,3 +327,14 @@ Choice: if something else new appeared, the model may name one of those texts wh
 ## D-057 Tasks use `low` reasoning on 3.8 Flash (30 Dec 2026)
 
 Choice: `low` did the 12 test tasks and the 10 hidden-instruction cases as well as `medium`, about 30% cheaper and 40% faster. It mentions planted texts to the person less often. Step 7, which first starts tasks from the app, sets it and looks at it again with real apps. Which settings other models accept is checked before they are used for tasks.
+
+## D-058 How the panel and its cards behave (owner, 30 Dec 2026)
+
+Choice, approved with the step 5 designs:
+
+1. The highlighted button on a permission card is "For this task", not "Always".
+2. A card never takes the keyboard by itself, because an Enter meant for another app could then approve it. Tapping the shortcut moves the keyboard into the panel, first to the card and not to its approve button.
+3. The panel is as tall as its content, at most 560 px. Before, it was always 440.
+4. After a lost connection, a refused key or used-up credits, the request goes back in the text field.
+
+Added while building: a card ignores clicks on its buttons for its first half second, so that a click already on its way cannot answer it. Limit: a person who does not see the card is not called in any other way; the task waits.

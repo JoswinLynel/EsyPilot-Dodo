@@ -249,7 +249,7 @@ fn experiment(app: &AppHandle, out: &std::path::Path, checks: &mut Vec<Check>) -
         let permits = {
             let s = app.state::<crate::Shared>();
             let db = s.db.lock().unwrap();
-            let _ = permits::grant_app(&db, "powershell.exe", ""); // the test windows, in this test's own data folder
+            let _ = permits::grant_app(&db, "powershell.exe", "", ""); // the test windows, in this test's own data folder
             permits::Permits::load(&db, "")
         };
         checks.push(refused_types_nothing(&permits, lab.windows));

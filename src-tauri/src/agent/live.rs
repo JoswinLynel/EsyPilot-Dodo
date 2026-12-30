@@ -62,7 +62,7 @@ fn task(db: &Arc<Mutex<Connection>>, desk: Desk, calls: Vec<(&'static str, Value
     assert!(calls.iter().all(|c| known.iter().any(|t| t.name == c.0)));
     let results = Arc::new(Mutex::new(Vec::new()));
     let brain = Reader { calls: calls.into_iter(), lines: vec![], results: results.clone() };
-    let Some(c) = start(db.clone(), "The automation test", Box::new(brain), Box::new(desk), LIMITS) else { return Ran { end: State::Failed, results: vec![], cards: vec![] } };
+    let Some(c) = start(db.clone(), "The automation test", false, Box::new(brain), Box::new(desk), LIMITS) else { return Ran { end: State::Failed, results: vec![], cards: vec![] } };
     let mut cards: Vec<View> = Vec::new();
     let until = Instant::now() + Duration::from_secs(180);
     let end = loop {
@@ -114,7 +114,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
     let desk = || Desk::new(db.clone(), provider, "Google").for_test_windows(&[fx.pid]);
     let granted = || {
         // The window's own app, as if the person had said yes before.
-        let _ = permits::grant_app(&db.lock().unwrap(), "powershell.exe", provider);
+        let _ = permits::grant_app(&db.lock().unwrap(), "powershell.exe", "", provider);
         desk()
     };
     let yes = |_: &View| Said::Yes;
@@ -231,7 +231,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
     ]].concat(), yes);
     let name = holds(&fx, "name");
     let asked: Vec<&str> = r.cards.iter().map(|c| c.note.lines().next().unwrap_or("")).collect();
-    add("agent_keys_and_pointer", Some(asked.len() == 2 && asked[0].contains("Delete") && asked[1].contains("mouse pointer") && (2..6).all(|i| r.ok(i)) && !r.ok(6) && r.ok(7) && r.end == State::Done && name == "oë 🙂"),
+    add("agent_keys_and_pointer", Some(asked.len() == 2 && asked[0].contains("Delete") && asked[1].contains("use your mouse") && (2..6).all(|i| r.ok(i)) && !r.ok(6) && r.ok(7) && r.end == State::Done && name == "oë 🙂"),
         format!("asked {asked:?}; field {name:?}; {:?}", r.results.iter().skip(2).map(|x| (&x.name, &x.content)).collect::<Vec<_>>()));
 
     let r = task(db, granted(), [first(), (0..2).map(|_| ("press_button", json!({"control": "@button \"Unavailable\"", "expect": "x"}))).collect()].concat(), yes);
@@ -321,7 +321,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
         }).collect::<Vec<_>>().join("\n")
     };
     let found: Vec<&str> = ["Ada", "Mallory", "Grace", "Zoë", "Invoice", "Report.txt", title.as_str(), "fixture-secret"].into_iter().filter(|t| saved.contains(*t)).collect();
-    add("agent_history_without_window_text", Some(found.is_empty() && saved.contains("Press \"Send\"")), format!("found {found:?} in {} lines", saved.lines().count()));
+    add("agent_history_without_window_text", Some(found.is_empty() && saved.contains("Press Send in Windows PowerShell")), format!("found {found:?} in {} lines", saved.lines().count()));
     fx.close();
     checks
 }
@@ -331,7 +331,7 @@ pub fn behind(db: &Arc<Mutex<Connection>>, windows: [&Fixture; 2]) -> Test {
     let provider = "tools-test";
     let front = crate::automation::input::front();
     let back = if windows[0].hwnd == front { windows[1] } else { windows[0] };
-    let _ = permits::grant_app(&db.lock().unwrap(), "powershell.exe", provider);
+    let _ = permits::grant_app(&db.lock().unwrap(), "powershell.exe", "", provider);
     let desk = Desk::new(db.clone(), provider, "Google").for_test_windows(&[back.pid]);
     let calls = vec![
         ("list_windows", json!({})),

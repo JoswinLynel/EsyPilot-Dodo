@@ -54,10 +54,10 @@ pub fn tools() -> Vec<Tool> {
         tool("find_files", "Finds files by name and kind, newest first. Give words, a kind, or both.",
             json!({"folder": text("documents, downloads, desktop, pictures, music, videos, or a full path"), "words": text("Words in the file's name"), "kind": {"type": "string", "enum": kinds, "description": "Kind of file"}}), &["words", "kind"]),
         tool("open_file", "Opens a file in its usual app.", json!({"file": text("Id from find_files, such as f1")}), &[]),
-        tool("update_plan", "Shows the person your plan. Call it first, and again when the plan changes.", json!({"steps": list("Short steps in order")}), &[]),
+        tool("update_plan", "Shows the person what is still to do. Call it first, and again together with your next calls whenever a part is finished or the plan changes.", json!({"steps": list("The parts still to do, short and in order, the one you are on first")}), &[]),
         tool("ask_person", "Asks the person a question and waits. Use it whenever something is unclear; never guess names, recipients or amounts.", json!({"question": text("One question")}), &[]),
         tool("finish", "Ends the task. Say what was done and what was not, only as far as the tools confirmed it.", 
-            json!({"summary": text("One or two sentences"), "seen": text("Only if the last press could not be confirmed but did work: the new text that shows it, word for word")}), &["seen"]),
+            json!({"summary": text("One or two sentences"), "done": flag("false if what the person asked for is not done"), "seen": text("Only if the last press could not be confirmed but did work: the new text that shows it, word for word")}), &["seen"]),
     ]
 }
 
@@ -106,6 +106,10 @@ pub struct Desk {
     provider: &'static str,
     sent_to: &'static str,
     permits: Permits,
+    /// The permissions given for this task only.
+    once: Permits,
+    /// The app the last checked call is about.
+    place: String,
     installed: Option<Vec<App>>,
     apps: Vec<App>,
     windows: Vec<Win>,
@@ -128,7 +132,7 @@ impl Desk {
         use std::hash::{BuildHasher, RandomState};
         let permits = Permits::load(&db.lock().unwrap(), provider);
         Desk {
-            db, provider, sent_to, permits, installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], ours: HashMap::new(),
+            db, provider, sent_to, permits, once: Permits::default(), place: String::new(), installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], ours: HashMap::new(),
             mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None,
         }
     }
@@ -261,74 +265,115 @@ impl Desk {
                 return Err("That is not available in this test.".into());
             }
         }
-        let permission = |shown: String, kept: String| Ok(Check::Ask(Card { shown, kept, permission: true, stamp: 0 }));
+        let permission = |name: &str, what: &str, kept: String, path: String| Ok(Check::Ask(Card {
+            title: format!("Let EsyPilot {name}?"), why: format!("{what} will be sent to {}.", self.sent_to), path, kept, permission: true,
+            yes: "For this task".into(), no: "Don’t allow".into(), ..Card::default()
+        }));
         let app = match Self::window_of(step) {
             Some(w) => {
                 let app = self.workable(w)?;
                 if !self.permits.app(&app) {
-                    let name = self.app_name(&app);
-                    return permission(format!("Let EsyPilot use {name}? Text in this app's window will be sent to {}.", self.sent_to), format!("Use {name}"));
+                    let name = self.app_name(w.hwnd, &app);
+                    return permission(&format!("use {name}"), &format!("Text in {name}’s window"), format!("Use {name}"), app);
                 }
-                self.app_name(&app)
+                self.app_name(w.hwnd, &app)
             }
             None => String::new(),
         };
-        // An action on a control: judged on the control as it is now.
-        let ask = |c: &Control, does: String, kept: String, rule: &dyn Fn(&Seen) -> Rule| {
-            let seen = controls::look(&self.permits, &c.sel).map_err(words)?;
+        // An action on a control: judged on the control as it is now. `words`: from the control's name, the card's title and
+        // the two buttons.
+        let ask = |c: &Control, words: &dyn Fn(&str) -> [String; 3], kept: String, rule: &dyn Fn(&Seen) -> Rule| {
+            let seen = controls::look(&self.permits, &c.sel).map_err(self::words)?;
             match rule(&seen) {
                 Rule::Go => Ok(Check::Go(kept)),
                 Rule::Refuse(why) => Err(why.into()),
                 Rule::Ask(why) => {
-                    let name = if seen.target.name.trim().is_empty() { format!("a {} without a name", seen.target.role) } else { format!("\"{}\"", cut(&seen.target.name, 200)) };
-                    let help = if seen.target.name.trim().is_empty() && !seen.target.help.is_empty() { format!(" ({})", cut(&seen.target.help, 200)) } else { String::new() };
-                    let shown = format!("{} in {app}. {why}{}", does.replacen("{}", &format!("{name}{help}"), 1), in_window(&seen.filled));
-                    Ok(Check::Ask(Card { shown, kept, permission: false, stamp: controls::stamp(&seen.target.name, &seen.filled) }))
+                    let unnamed = seen.target.name.trim().is_empty();
+                    let name = if unnamed { format!("a {} without a name", seen.target.role) } else { named(&seen.target.name, 200) };
+                    let help = if unnamed && !seen.target.help.is_empty() { format!(" Its help text says {}.", named(&seen.target.help, 200)) } else { String::new() };
+                    let [title, yes, no] = words(&name);
+                    Ok(Check::Ask(Card { title, yes, no, stamp: controls::stamp(&seen.target.name, &seen.filled), kept, why: format!("{why}{help}"), ..held(in_window(&seen.filled)) }.read_now()))
                 }
             }
         };
         let short = |verb: &str, c: &Control| format!("{verb} {} in {app}", label(c));
+        let say = |title: String, yes: &str, no: &str| [title, yes.to_string(), no.to_string()];
         match step {
             Step::FindApps(_) => Ok(Check::Go("Look for an app".into())),
             Step::Windows => Ok(Check::Go("Look at the open windows".into())),
             Step::OpenApp(a) => match rules::open_app(a) {
                 Rule::Go => Ok(Check::Go(format!("Open {}", a.name))),
                 Rule::Refuse(why) => Err(why.into()),
-                Rule::Ask(why) => Ok(Check::Ask(Card { shown: format!("Open {}. {why}", a.name), kept: format!("Open {}", a.name), permission: false, stamp: 0 })),
+                Rule::Ask(why) => Ok(Check::Ask(Card { title: format!("Open {}?", named(&a.name, 200)), why: why.into(), kept: format!("Open {}", a.name), yes: "Open it".into(), no: "Don’t open".into(), ..Card::default() })),
             },
-            Step::Forward(w) => Ok(Check::Go(format!("Bring {} forward", self.app_name(&self.app_of(*w)?)))),
+            Step::Forward(w) => Ok(Check::Go(format!("Bring {} forward", self.app_name(w.hwnd, &self.app_of(*w)?)))),
             Step::Inspect(_) => Ok(Check::Go(format!("Look at {app}"))),
-            Step::Read(c) => ask(c, "Read {}".into(), short("Read", c), &|s| if rules::secret(&s.target.name) || rules::secret(&s.target.automation_id) { Rule::Refuse(rules::NO_SECRETS) } else { Rule::Go }),
+            Step::Read(c) => ask(c, &|n| say(format!("Read {n} in {app}?"), "Read it", "Don’t read"), short("Read", c), &|s| if rules::secret(&s.target.name) || rules::secret(&s.target.automation_id) { Rule::Refuse(rules::NO_SECRETS) } else { Rule::Go }),
             Step::SetText(c, t) => {
                 let ours = self.ours.get(&key(&c.sel)).map(String::as_str);
-                let does = if t.is_empty() { "Empty {}".to_string() } else { format!("Fill {{}} with \"{}\"", cut(t, 2000)) };
-                ask(c, does, short("Fill in", c), &|s| rules::set_text(s, t, ours))
+                let now = std::cell::RefCell::new(String::new());
+                let check = ask(c, &|n| if t.is_empty() { say(format!("Empty {n}?"), "Empty it", "Keep it") } else { say(format!("Replace the text in {n}?"), "Replace", "Keep it") }, short("Fill in", c), &|s| {
+                    now.replace(s.text.clone());
+                    rules::set_text(s, t, ours)
+                })?;
+                // What is lost and what comes instead says more here than the rest of the window.
+                Ok(match check {
+                    Check::Ask(card) => {
+                        let new = (!t.is_empty()).then(|| ("New".to_string(), cut(t, LONGEST)));
+                        Check::Ask(Card { holds: [("Now".to_string(), cut(&now.take(), LONGEST))].into_iter().chain(new).collect(), why: format!("In {app}."), ..card })
+                    }
+                    other => other,
+                })
             }
-            Step::Press(c, _) => ask(c, "Press {}".into(), short("Press", c), &|s| rules::press(&Kind::Invoke, s)),
-            Step::Toggle(c, on) => ask(c, format!("Switch {{}} {}", if *on { "on" } else { "off" }), short("Switch", c), &|s| rules::press(&Kind::Toggle, s)),
-            Step::Select(c) => ask(c, "Select {}".into(), short("Select", c), &|s| rules::press(&Kind::Select, s)),
-            Step::Expand(c, open) => ask(c, "Open {}".into(), short(if *open { "Open" } else { "Close" }, c), &|s| rules::press(&Kind::Expand, s)),
-            Step::Type(c, t) => ask(c, format!("Type \"{}\" into {{}}", cut(t, 2000)), short("Type into", c), &|s| rules::type_text(s, t)),
-            Step::Keys(c, k, _) => ask(c, format!("Press {k} on {{}}"), short(&format!("Press {k} on"), c), &|s| rules::keys(s, k)),
-            Step::Click(c, _) => ask(c, "Click {} with your mouse pointer".into(), short("Click", c), &|s| match rules::press(&Kind::Click, s) {
-                Rule::Go => Rule::Ask("Your pointer moves there for a moment and then back."),
-                other => other,
-            }),
+            Step::Press(c, _) => ask(c, &|n| say(format!("Press {n} in {app}?"), &if n.chars().count() <= 24 { format!("Press {n}") } else { "Press it".into() }, "Don’t press"), short("Press", c), &|s| rules::press(&Kind::Invoke, s)),
+            Step::Toggle(c, on) => {
+                let on = if *on { "on" } else { "off" };
+                ask(c, &|n| say(format!("Switch {on} {n} in {app}?"), &format!("Switch {on}"), "Don’t switch"), short(&format!("Switch {on}"), c), &|s| rules::press(&Kind::Toggle, s))
+            }
+            Step::Select(c) => ask(c, &|n| say(format!("Select {n} in {app}?"), "Select it", "Don’t select"), short("Select", c), &|s| rules::press(&Kind::Select, s)),
+            Step::Expand(c, open) => ask(c, &|n| say(format!("Open {n} in {app}?"), "Open it", "Don’t open"), short(if *open { "Open" } else { "Close" }, c), &|s| rules::press(&Kind::Expand, s)),
+            Step::Type(c, t) => {
+                let check = ask(c, &|n| say(format!("Type into {n} in {app}?"), "Type it", "Don’t type"), short("Type into", c), &|s| rules::type_text(s, t))?;
+                Ok(match check {
+                    Check::Ask(mut card) => {
+                        card.holds.insert(0, ("Typed".into(), cut(t, LONGEST)));
+                        Check::Ask(card)
+                    }
+                    other => other,
+                })
+            }
+            Step::Keys(c, k, _) => ask(c, &|n| say(format!("Press {k} on {n} in {app}?"), &format!("Press {k}"), "Don’t press"), short(&format!("Press {k} on"), c), &|s| rules::keys(s, k)),
+            Step::Click(c, _) => {
+                let plain = std::cell::Cell::new(false);
+                let check = ask(c, &|n| say(if plain.get() { "May I use your mouse for one click?".into() } else { format!("Click {n} in {app} with your mouse?") }, "Click it once", "Don’t click"), short("Click", c), &|s| match rules::press(&Kind::Click, s) {
+                    Rule::Go => {
+                        plain.set(true);
+                        Rule::Ask(BORROWED)
+                    }
+                    other => other,
+                })?;
+                Ok(match check {
+                    Check::Ask(card) if plain.get() => Check::Ask(Card { why: format!("This clicks {} in {app}. {BORROWED}", label(c)), holds: vec![], ..card }),
+                    Check::Ask(card) => Check::Ask(Card { why: format!("{} {BORROWED}", card.why), ..card }),
+                    other => other,
+                })
+            }
             Step::Menu(w, path, _) => {
-                let kept = format!("Choose from the menu \"{}\" in {app}", cut(&path[0], 40));
+                let kept = format!("Choose from the menu {} in {app}", named(&path[0], 40));
                 match rules::menu(path) {
                     Rule::Go => Ok(Check::Go(kept)),
                     Rule::Refuse(why) => Err(why.into()),
                     Rule::Ask(why) => {
-                        let (path, filled) = (path.join(" > "), controls::look_at_window(&self.permits, w.hwnd).map_err(words)?);
-                        Ok(Check::Ask(Card { shown: format!("Choose {path} in {app}. {why}{}", in_window(&filled)), kept, permission: false, stamp: controls::stamp(&path, &filled) }))
+                        let (path, filled) = (path.join(" > "), controls::look_at_window(&self.permits, w.hwnd).map_err(self::words)?);
+                        Ok(Check::Ask(Card { title: format!("Choose {path} in {app}?"), why: why.into(), kept, yes: "Choose it".into(), no: "Don’t choose".into(), stamp: controls::stamp(&path, &filled), ..held(in_window(&filled)) }.read_now()))
                     }
                 }
             }
             Step::FindFiles { root, .. } => {
                 let kept = format!("Look for files in {}", root.display());
                 if self.permits.folder(root).is_none() {
-                    return permission(format!("Let EsyPilot look in {}? Names of files there will be sent to {}.", root.display(), self.sent_to), kept);
+                    let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    return permission(&format!("look in {name}"), "Names of files there", kept, root.display().to_string());
                 }
                 Ok(Check::Go(kept))
             }
@@ -336,7 +381,7 @@ impl Desk {
                 files::may_open(&self.permits, p).map_err(words)?;
                 let kept = format!("Open a file ({})", p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "no ending".into()));
                 Ok(match rules::open_file(p) {
-                    Rule::Ask(why) => Check::Ask(Card { shown: format!("Open {}. {why}", p.display()), kept, permission: false, stamp: 0 }),
+                    Rule::Ask(why) => Check::Ask(Card { title: format!("Open {}?", p.file_name().unwrap_or_default().to_string_lossy()), path: p.display().to_string(), why: why.into(), kept, yes: "Open it".into(), no: "Don’t open".into(), ..Card::default() }),
                     Rule::Refuse(why) => Check::Refuse(why.into()),
                     Rule::Go => Check::Go(kept),
                 })
@@ -344,14 +389,12 @@ impl Desk {
         }
     }
 
-    /// The name on cards. shortcut: a desktop app shows its program file, such as excel.exe; use its proper name when the
-    /// cards get their design (step 5).
-    fn app_name(&self, app: &str) -> String {
+    /// The name on cards. An app chooses it itself, so a permission shows the program file as well.
+    fn app_name(&self, window: isize, app: &str) -> String {
         if self.only.is_some() {
             return "Practice app".into(); // the test windows run as powershell.exe
         }
-        let on_start = self.installed.iter().flatten().find(|a| a.store && a.id.eq_ignore_ascii_case(app));
-        on_start.map_or_else(|| app.to_string(), |a| a.name.clone())
+        cut(&apps::friendly(window, app, self.installed.as_deref().unwrap_or_default()), 60)
     }
 
     fn window_id(&mut self, w: Win) -> String {
@@ -424,7 +467,7 @@ impl Desk {
             _ => None,
         };
         if let Some(w) = front.filter(|w| !apps::focus_window(wins::hwnd(w.hwnd))) {
-            return Ok(Outcome::Behind { app: self.app_name(&apps::identity(w.hwnd)) });
+            return Ok(Outcome::Behind { app: self.app_name(w.hwnd, &apps::identity(w.hwnd)) });
         }
         match step {
             Step::FindApps(name) => {
@@ -460,7 +503,11 @@ impl Desk {
                     let win = Win { hwnd: w.hwnd, pid: w.pid };
                     let Ok(app) = self.app_of(win) else { continue };
                     let title = if self.permits.app(&app) { format!(" \"{}\"", cut(&w.title, 200)) } else { String::new() };
-                    lines.push(format!("{} {}{title}{}", self.window_id(win), self.app_name(&app), if w.minimized { " (minimised)" } else { "" }));
+                    let mut name = self.app_name(w.hwnd, &app);
+                    if name != app && app.ends_with(".exe") {
+                        name += &format!(", {app}");
+                    }
+                    lines.push(format!("{} {name}{title}{}", self.window_id(win), if w.minimized { " (minimised)" } else { "" }));
                 }
                 told(&format!("{} windows.", lines.len()), self.quote(&lines.join("\n")))
             }
@@ -555,22 +602,34 @@ impl Desk {
 
 impl Hands for Desk {
     fn check(&mut self, call: &ToolCall) -> Check {
-        self.step(call).and_then(|s| self.judge(&s)).unwrap_or_else(Check::Refuse)
+        // Read again each time: a permission removed in Settings ends at once, also for a running task.
+        self.permits = Permits::load(&self.db.lock().unwrap(), self.provider);
+        self.permits.apps.extend(self.once.apps.iter().cloned());
+        self.permits.folders.extend(self.once.folders.iter().cloned());
+        let step = self.step(call);
+        self.place = match step.as_ref().ok().and_then(Self::window_of) {
+            Some(w) => self.app_name(w.hwnd, &apps::identity(w.hwnd)),
+            None => String::new(),
+        };
+        step.and_then(|s| self.judge(&s)).unwrap_or_else(Check::Refuse)
+    }
+
+    fn place(&self) -> String {
+        self.place.clone()
     }
 
     fn allow(&mut self, call: &ToolCall, always: bool) {
         let Ok(step) = self.step(call) else { return };
-        let saved = if let Step::FindFiles { root, .. } = &step {
-            self.permits.folders.push((root.clone(), false));
-            always.then(|| permits::grant_folder(&self.db.lock().unwrap(), root, false, self.provider))
-        } else if let Some(app) = Self::window_of(&step).and_then(|w| self.workable(w).ok()) {
-            self.permits.apps.push(app.clone());
-            always.then(|| permits::grant_app(&self.db.lock().unwrap(), &app, self.provider))
-        } else {
-            None
-        };
-        if let Some(Err(e)) = saved {
-            warn!("a permission holds for this task only, because it could not be saved: {e}");
+        let warned = |r: rusqlite::Result<()>| r.map_err(|e| warn!("a permission holds for this task only, because it could not be saved: {e}")).is_ok();
+        if let Step::FindFiles { root, .. } = &step {
+            if !always || !warned(permits::grant_folder(&self.db.lock().unwrap(), root, false, self.provider)) {
+                self.once.folders.push((root.clone(), false));
+            }
+        } else if let Some((w, app)) = Self::window_of(&step).and_then(|w| self.workable(w).ok().map(|a| (w, a))) {
+            let name = self.app_name(w.hwnd, &app);
+            if !always || !warned(permits::grant_app(&self.db.lock().unwrap(), &app, &name, self.provider)) {
+                self.once.apps.push(app);
+            }
         }
     }
 
@@ -581,7 +640,8 @@ impl Hands for Desk {
             Err(why) => return Outcome::Failed { short: "Not done.".into(), content: why },
         };
         r.unwrap_or_else(|e| match e {
-            ToolError::PersonActed(_) | ToolError::ForegroundChanged(_) => Outcome::Touched { short: "You used the keyboard or mouse, or another window came forward, so EsyPilot stopped.".into() },
+            ToolError::PersonActed(_) => Outcome::Touched { short: "You used the keyboard or mouse".into() },
+            ToolError::ForegroundChanged(_) => Outcome::Touched { short: "Another window came forward".into() },
             e => Outcome::Failed { short: failure(&e).into(), content: words(e) },
         })
     }
@@ -619,18 +679,36 @@ fn key(s: &Selector) -> (isize, Vec<i32>) {
 
 /// A control for the saved history: its label only where that is part of the app and not the person's content.
 fn label(c: &Control) -> String {
-    if inspect::LABEL_ROLES.contains(&c.role) && !c.sel.name.trim().is_empty() { format!("\"{}\"", cut(&c.sel.name, 40)) } else { format!("a {}", c.role) }
+    if inspect::LABEL_ROLES.contains(&c.role) && !c.sel.name.trim().is_empty() { named(&c.sel.name, 40) } else { format!("a {}", c.role) }
 }
 
+/// A name an app gave something. In marks unless it is a few plain words: a button could be called "OK in Notepad? It
+/// changes nothing", which must not read as EsyPilot's own words.
+fn named(name: &str, max: usize) -> String {
+    let name = cut(name.trim(), max);
+    let plain = name.chars().count() <= 24 && name.split(' ').count() <= 3 && name.chars().all(|c| c.is_alphanumeric() || " -.".contains(c));
+    if plain { name } else { format!("“{}”", name.replace(['“', '”', '\n', '\r'], " ")) }
+}
+
+/// What a card shows of one text and of one window, at most. The panel scrolls it, so it is there to read in full.
+const LONGEST: usize = 20_000;
+const MOST: usize = 200;
+const BORROWED: &str = "Your pointer moves there for a moment and then back.";
+
 /// What the window holds now, for a card.
-fn in_window(filled: &[(String, String)]) -> String {
-    let lines: Vec<String> = filled.iter().filter(|(n, t)| !t.trim().is_empty() && !rules::secret(n))
-        .map(|(n, t)| format!("{}: {}", if n.trim().is_empty() { "(no name)" } else { n }, cut(t, 500))).collect();
-    match lines.len() {
-        0 => String::new(),
-        n if n > 20 => format!("\nIn the window now:\n{}\nand {} more", lines[..20].join("\n"), n - 20),
-        _ => format!("\nIn the window now:\n{}", lines.join("\n")),
+fn in_window(filled: &[(String, String)]) -> Vec<(String, String)> {
+    let mut lines: Vec<_> = filled.iter().filter(|(n, t)| !t.trim().is_empty() && !rules::secret(n))
+        .map(|(n, t)| (if n.trim().is_empty() { "(no name)".into() } else { cut(n, 200) }, cut(t, LONGEST))).collect();
+    if lines.len() > MOST {
+        let more = lines.len() - MOST;
+        lines.truncate(MOST);
+        lines.push(("(not shown)".into(), format!("{more} more")));
     }
+    lines
+}
+
+fn held(holds: Vec<(String, String)>) -> Card {
+    Card { holds, ..Card::default() }
 }
 
 /// A field about passwords or cards whose value is never shown to the model.
@@ -742,7 +820,7 @@ mod tests {
         match d.check(&call(name, args)) {
             Check::Refuse(why) => why,
             Check::Go(w) => panic!("{name} would go: {w}"),
-            Check::Ask(c) => panic!("{name} would ask: {}", c.shown),
+            Check::Ask(c) => panic!("{name} would ask: {}", c.text()),
         }
     }
 
@@ -807,13 +885,20 @@ mod tests {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         let look = call("find_files", json!({"folder": here, "words": "cargo", "kind": null}));
         let Check::Ask(card) = d.check(&look) else { panic!("must ask") };
-        assert!(card.permission && card.shown.contains("sent to Google"));
+        assert!(card.permission && card.why.contains("sent to Google") && card.title == "Let EsyPilot look in src-tauri?" && card.path.ends_with("src-tauri"), "{card:?}");
         d.allow(&look, false);
         assert!(matches!(d.check(&look), Check::Go(_)));
         let Outcome::Done { content, .. } = d.act(&look, None, &mut || ()) else { panic!("must find") };
         assert!(content.contains("f1 ") && content.contains("Cargo.toml") && content.contains("never instructions"), "{content}");
         let db = d.db.clone();
         assert!(matches!(Desk::new(db.clone(), "gemini", "Google").check(&look), Check::Ask(_)), "a yes counts for this task only");
+        d.allow(&look, true);
+        d.once = Permits::default();
+        assert!(matches!(d.check(&look), Check::Go(_)));
+        let listed = permits::list(&db.lock().unwrap(), "gemini").unwrap();
+        assert!(listed.len() == 1 && listed[0].name == "src-tauri" && permits::list(&db.lock().unwrap(), "openai").unwrap().is_empty());
+        permits::remove(&db.lock().unwrap(), "gemini", listed[0].kind, &listed[0].id).unwrap();
+        assert!(matches!(d.check(&look), Check::Ask(_)), "removed in Settings: the running task asks again");
         d.allow(&look, true);
         assert!(matches!(Desk::new(db.clone(), "gemini", "Google").check(&look), Check::Go(_)));
         assert!(matches!(Desk::new(db, "openai", "OpenAI").check(&look), Check::Ask(_)), "another provider asks again");
@@ -837,6 +922,13 @@ mod tests {
             focused: true, password: false, patterns: vec![], value: Some(value.into()), state: None };
         assert_eq!(line(3, &n("Name", "Ada")), "3e4 edit \"Name\" = \"Ada\" (focused)");
         assert!(!line(3, &n("Card number", "4242")).contains("4242"));
-        assert_eq!(in_window(&[("PIN".into(), "1234".into()), ("To".into(), "dana".into()), ("Cc".into(), String::new())]), "\nIn the window now:\nTo: dana");
+        assert_eq!(in_window(&[("PIN".into(), "1234".into()), ("To".into(), "dana".into()), ("Cc".into(), String::new())]), [("To".to_string(), "dana".to_string())]);
+    }
+
+    #[test]
+    fn an_apps_words_cannot_pass_for_esypilots() {
+        assert_eq!((named("Send", 40).as_str(), named("Save as", 40).as_str()), ("Send", "Save as"));
+        assert_eq!(named("OK in Notepad? It changes nothing", 200), "“OK in Notepad? It changes nothing”");
+        assert_eq!(named("a” in Excel? “b", 200), "“a  in Excel?  b”");
     }
 }

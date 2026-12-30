@@ -8,6 +8,7 @@ mod automation;
 mod gateway;
 mod keyhook;
 mod overlay;
+mod panel;
 mod provider;
 mod selftest;
 mod storage;
@@ -17,7 +18,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use storage::Settings;
-use tauri::menu::CheckMenuItem;
+use tauri::menu::{CheckMenuItem, MenuItem};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use windows::Win32::Foundation::HWND;
@@ -33,6 +34,7 @@ pub struct Shared {
     pub provider: Mutex<provider::Live>, // lock `db` first where both are needed
     pub cursor: Option<overlay::Cursor>,
     dodo_menu: Mutex<Option<CheckMenuItem<Wry>>>,
+    pub stop_menu: Mutex<Option<MenuItem<Wry>>>,
     shortcut_ok: Mutex<bool>,
     held: Mutex<Option<(u64, Instant)>>,
     presses: AtomicU64,
@@ -56,6 +58,9 @@ struct AppState {
     shortcut_ok: bool,
     version: &'static str,
     data_dir: String,
+    /// Tasks can be sent, and the microphone works. The panel offers neither before it is true.
+    tasks: bool,
+    voice: bool,
 }
 
 pub fn data_dir() -> std::path::PathBuf {
@@ -79,7 +84,7 @@ fn browser_dir() -> std::path::PathBuf {
 
 /// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
 /// never writes a database, a permission or a log into the person's own folder.
-const TEST_MODES: [&str; 8] = ["--task-test", "--task-hold", "--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test", "--gemini-tasks"];
+const TEST_MODES: [&str; 9] = ["--show-tasks", "--task-test", "--task-hold", "--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test", "--gemini-tasks"];
 
 /// Why `test` cannot be a test's data folder, if it cannot: unset, not a full path, or the person's own folder, inside
 /// it or holding it.
@@ -121,6 +126,8 @@ fn app_state_of(app: &AppHandle) -> AppState {
         shortcut_ok: *s.shortcut_ok.lock().unwrap(),
         version: env!("CARGO_PKG_VERSION"),
         data_dir: data_dir().display().to_string(),
+        tasks: panel::tasks_on(),
+        voice: panel::tasks_on(), // the real microphone comes in step 8; until then only the scripted test shows it
     };
     st
 }
@@ -220,9 +227,10 @@ fn cursor_demo(app: AppHandle) -> Result<(), String> {
 }
 
 /// Dodo window only. The Dodo page asks for its size (its character pack decides it, D-022); the core places the window
-/// at the bottom right. `panel` makes the window focusable and focused (D-025); otherwise it can never take focus.
+/// at the bottom right. `panel` lets the window have the keyboard (D-025); `take` moves it there now, which the page asks
+/// for only after the person opened the panel or clicked its text field, never because a card came up (D-058).
 #[tauri::command]
-fn dodo_layout(app: AppHandle, window: WebviewWindow, width: f64, height: f64, panel: bool) {
+fn dodo_layout(app: AppHandle, window: WebviewWindow, width: f64, height: f64, panel: bool, take: bool) {
     let (w, h) = (width.clamp(40.0, 480.0), height.clamp(40.0, 720.0));
     place_bottom_right(&window, w, h);
     // Also show it through Tauri, which otherwise still counts the window as hidden and drops WS_VISIBLE the next time it
@@ -236,9 +244,14 @@ fn dodo_layout(app: AppHandle, window: WebviewWindow, width: f64, height: f64, p
         let no_activate = WS_EX_NOACTIVATE.0 as isize;
         if panel {
             if ex & no_activate != 0 {
-                *s.focus_before_panel.lock().unwrap() = GetForegroundWindow().0 as isize;
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !no_activate);
                 let _ = window.set_focusable(true);
+            }
+            if take {
+                let front = GetForegroundWindow();
+                if front != hwnd {
+                    *s.focus_before_panel.lock().unwrap() = front.0 as isize;
+                }
                 let _ = window.set_focus(); // focuses the page inside
                 let _ = SetForegroundWindow(hwnd); // allowed: the click or shortcut that opened the panel came to EsyPilot
             }
@@ -297,13 +310,19 @@ fn create_dodo(app: &AppHandle) -> tauri::Result<()> {
 
 /// Opens the main window, making it again if it was closed: closing it frees its memory, the core keeps running.
 pub fn open_main(app: &AppHandle) {
+    open_main_at(app, "");
+}
+
+/// `place`: "settings" or "key", or nothing for where it was.
+pub fn open_main_at(app: &AppHandle, place: &str) {
     if let Some(w) = app.get_webview_window("main") {
+        let _ = app.emit_to("main", "go", place);
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
-    match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    match WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("index.html#{place}").into()))
         .title("EsyPilot")
         .inner_size(1120.0, 740.0)
         .min_inner_size(860.0, 600.0)
@@ -330,13 +349,15 @@ fn show_shortcut_status(app: &AppHandle) {
 }
 
 fn create_tray(app: &AppHandle, dodo_on: bool) -> tauri::Result<()> {
-    use tauri::menu::{Menu, MenuItem};
+    use tauri::menu::Menu;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let open = MenuItem::with_id(app, "open", "Open EsyPilot", true, None::<&str>)?;
     let dodo = CheckMenuItem::with_id(app, "dodo", "Show Dodo", true, dodo_on, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", "Stop task", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit EsyPilot", true, None::<&str>)?;
     *app.state::<Shared>().dodo_menu.lock().unwrap() = Some(dodo.clone());
-    let menu = Menu::with_items(app, &[&open, &dodo, &quit])?;
+    *app.state::<Shared>().stop_menu.lock().unwrap() = Some(stop.clone());
+    let menu = Menu::with_items(app, &[&open, &stop, &dodo, &quit])?;
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("app icon"))
         .tooltip("EsyPilot")
@@ -344,6 +365,9 @@ fn create_tray(app: &AppHandle, dodo_on: bool) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "open" => open_main(app),
+            "stop" => {
+                agent::stop_current();
+            }
             "dodo" => {
                 let mut new = app.state::<Shared>().settings.lock().unwrap().clone();
                 new.dodo = !new.dodo;
@@ -407,7 +431,9 @@ fn on_esc_twice(app: &AppHandle) {
     if let Some(c) = &s.cursor {
         c.hide();
     }
-    let _ = app.emit_to("dodo", "dodo://close-panel", ());
+    if !running {
+        let _ = app.emit_to("dodo", "dodo://close-panel", ()); // after a stop the panel stays, to say what was done
+    }
     set_state(app, "stopped");
     let app = app.clone();
     std::thread::spawn(move || {
@@ -486,6 +512,9 @@ fn main() {
     if !reset.is_empty() {
         warn!("settings reset to defaults: {}", reset.join(", "));
     }
+    if let Some(file) = args.iter().position(|a| a == "--show-tasks").and_then(|i| args.get(i + 1)) {
+        let _ = agent::show::FILE.set(file.into());
+    }
     let self_test = args.iter().position(|a| a == "--self-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let automation_test = args.iter().position(|a| a == "--automation-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let interrupt_test = args.iter().position(|a| a == "--interrupt-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
@@ -512,6 +541,7 @@ fn main() {
             provider: Mutex::new(provider),
             cursor,
             dodo_menu: Mutex::new(None),
+            stop_menu: Mutex::new(None),
             shortcut_ok: Mutex::new(false),
             held: Mutex::new(None),
             presses: AtomicU64::new(0),
@@ -522,10 +552,20 @@ fn main() {
         .setup(move |app| {
             let h = app.handle().clone();
             // Here and not earlier: a second EsyPilot has ended by now, so it never marks a running task.
-            match agent::recover(&h.state::<Shared>().db.lock().unwrap()) {
-                Ok(0) => {}
-                Ok(n) => info!("{n} unfinished tasks marked interrupted"),
-                Err(e) => warn!("unfinished tasks could not be marked: {e}"),
+            panel::watch(&h);
+            {
+                let s = h.state::<Shared>();
+                let db = s.db.lock().unwrap();
+                match agent::recover(&db) {
+                    Ok(0) => {}
+                    Ok(n) => {
+                        info!("{n} unfinished tasks marked interrupted");
+                        if let Err(e) = agent::show_interrupted(&db) {
+                            warn!("the interrupted task could not be shown: {e}");
+                        }
+                    }
+                    Err(e) => warn!("unfinished tasks could not be marked: {e}"),
+                }
             }
             create_tray(&h, dodo_on)?;
             create_dodo(&h)?;
@@ -567,7 +607,16 @@ fn main() {
             provider::provider_set_model,
             provider::provider_test,
             provider::provider_stop,
-            provider::provider_page
+            provider::provider_page,
+            panel::task_view,
+            panel::task_start,
+            panel::task_answer,
+            panel::task_pause,
+            panel::task_stop,
+            panel::task_dismiss,
+            panel::panel_open,
+            panel::permits_list,
+            panel::permits_remove
         ])
         .build(context)
         .expect("EsyPilot failed to start");

@@ -456,6 +456,29 @@ pub fn run(app: AppHandle, out: PathBuf) {
             format!("two presses 120 ms apart: {quick} stop (want 1); 960 ms apart: {slow} stops (want 0); key events the hook saw: {saw} (want 8); all pressed: {}",
                 quick_sent && slow_sent));
 
+        // 6. A question shows the panel without giving it the keyboard: keys meant for another app must never answer it (D-058).
+        if bring_main_forward(&app) {
+            use crate::agent::{standin, State};
+            let height = || { let r = window_rect(dodo); r.bottom - r.top };
+            let rest = height();
+            let task = standin::start(s.db.clone(), None, &std::env::temp_dir().join(format!("esypilot-card-task-{}.txt", std::process::id())));
+            let waiting = task.as_ref().is_some_and(|t| standin::reach(t, State::Question));
+            sleep(900);
+            let (shown, kept) = (height() > rest, foreground() == main);
+            let cannot = unsafe { GetWindowLongPtrW(dodo, GWL_EXSTYLE) } & WS_EX_NOACTIVATE.0 as isize != 0;
+            let _ = app.emit_to("dodo", "dodo://open-panel", ());
+            sleep(900);
+            let asked = foreground() == dodo;
+            crate::agent::stop_current();
+            sleep(400);
+            let _ = app.emit_to("dodo", "dodo://close-panel", ());
+            sleep(900);
+            add!("card_never_takes_the_keyboard", Some(waiting && shown && kept && cannot && asked && foreground() == main && height() == rest),
+                format!("waiting for an answer {waiting}; the panel came up {shown}; the focus stayed {kept}; it could not be activated {cannot}; focused when asked for {asked}; closed again {}", height() == rest));
+        } else {
+            add!("card_never_takes_the_keyboard", None, "EsyPilot could not get the foreground".into());
+        }
+
         // 6a. Esc twice, pressed in the helper's window, stops a task: a scripted one that waits for an answer (Milestone 4).
         {
             use crate::agent::{standin, State};
@@ -464,6 +487,8 @@ pub fn run(app: AppHandle, out: PathBuf) {
             let sent = press(120);
             sleep(400);
             let state = task.map(|t| t.view().state);
+            let _ = app.emit_to("dodo", "dodo://close-panel", ()); // it stays open after a stop, to say what was done
+            sleep(400);
             add!("esc_twice_stops_a_task", if sent { Some(waiting && state == Some(State::Cancelled)) } else { None }, format!("waiting for an answer {waiting}; pressed {sent}; then {state:?}"));
         }
 

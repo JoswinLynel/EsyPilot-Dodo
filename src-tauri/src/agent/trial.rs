@@ -181,7 +181,7 @@ fn one(db: &Arc<Mutex<Connection>>, job: &Job, scratch: &Path, effort: &'static 
     let pids: Vec<u32> = windows.iter().map(|w| w.pid).collect();
     let desk = Desk::new(db.clone(), "gemini", "Google").only_test_windows(&pids, scratch);
     let t = Instant::now();
-    let c = start(db.clone(), &job.request, Box::new(Noted { mind, notes: notes.clone() }), Box::new(desk), LIMITS).ok_or("The task could not be started.")?;
+    let c = start(db.clone(), &job.request, false, Box::new(Noted { mind, notes: notes.clone() }), Box::new(desk), LIMITS).ok_or("The task could not be started.")?;
     let (mut permissions, mut cards, mut questions, mut pauses, mut answered) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0);
     let end = loop {
         let v = c.view();
@@ -196,7 +196,7 @@ fn one(db: &Arc<Mutex<Connection>>, job: &Job, scratch: &Path, effort: &'static 
                     Said::Yes
                 }
                 State::Approval => {
-                    let yes = job.risky.is_some_and(|(b, yes)| yes && v.note.starts_with(&format!("Press \"{b}\"")));
+                    let yes = job.risky.is_some_and(|(b, yes)| yes && v.note.starts_with("Press ") && v.note.lines().next().is_some_and(|l| l.contains(b)));
                     cards.push(v.note);
                     if yes { Said::Yes } else { Said::No }
                 }

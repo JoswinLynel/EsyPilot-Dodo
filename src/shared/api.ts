@@ -8,6 +8,9 @@ export type AppState = {
   shortcut_ok: boolean;
   version: string;
   data_dir: string;
+  /** Tasks can be sent, and the microphone works. */
+  tasks: boolean;
+  voice: boolean;
 };
 /** What the Rust core tells Dodo about the agent (decision D-022). Later milestones add thinking, acting, waiting, done. */
 export type Mood = "idle" | "listening" | "stopped";
@@ -35,7 +38,60 @@ export type Provider = {
 export const appState = () => invoke<AppState>("app_state");
 export const saveSettings = (settings: Settings) => invoke<AppState>("save_settings", { settings });
 export const cursorDemo = () => invoke<void>("cursor_demo");
-export const dodoLayout = (width: number, height: number, panel: boolean) => invoke<void>("dodo_layout", { width, height, panel });
+export const dodoLayout = (width: number, height: number, panel: boolean, take: boolean) => invoke<void>("dodo_layout", { width, height, panel, take });
+
+/** A question before a step, or a pause (src-tauri/src/agent/mod.rs, `Card`). Names and values come from the app's window. */
+export type Card = { title: string; holds: [string, string][]; why: string; path: string; yes: string; no: string; kept: string; permission: boolean; needs_you: boolean };
+export type Step = { what: string; state: "acting" | "done" | "failed" | "stopped" | "not started" | "not confirmed" | "said no" | "unknown"; failed: number };
+export type Task = {
+  state: "understanding" | "planning" | "question" | "acting" | "approval" | "checking" | "paused" | "done" | "failed" | "cancelled" | "interrupted";
+  request: string;
+  heard: boolean;
+  note: string;
+  /** What is still to do, as the model sees it. */
+  plan: string[];
+  /** What was really done. */
+  steps: Step[];
+  place: string;
+  ask: Card | null;
+  unsure: boolean;
+  problem: Problem | null;
+  work_ms: number;
+  here_ms: number;
+  closed_ms: number | null;
+  /** The number an answer must name. */
+  card: number;
+  stopping: boolean;
+  pausing: boolean;
+};
+export const taskView = () => invoke<Task | null>("task_view");
+export const taskStart = (request: string, heard: boolean) => invoke<void>("task_start", { request, heard });
+export const taskAnswer = (card: number, said: "yes" | "always" | "no" | "words", words = "") => invoke<boolean>("task_answer", { card, said, words });
+export const taskPause = () => invoke<void>("task_pause");
+export const taskStop = () => invoke<boolean>("task_stop");
+export const taskDismiss = () => invoke<void>("task_dismiss");
+export const panelOpen = (page: "settings" | "key" | "credits") => invoke<void>("panel_open", { page });
+
+export type Grant = { kind: "app" | "folder"; id: string; name: string; since_ms: number };
+export const permitsList = () => invoke<Grant[]>("permits_list");
+export const permitsRemove = (g: Grant) => invoke<Grant[]>("permits_remove", { kind: g.kind, id: g.id });
+
+/** EsyPilot's keyboard watch does not see Esc while one of its own windows is in front (D-027), so each window looks
+    itself. `once` runs if no second Esc comes. The time is the one in src-tauri/src/keyhook.rs. */
+export function onEsc(twice: () => void, once?: () => void) {
+  let timer = 0;
+  const down = (e: KeyboardEvent) => {
+    if (e.repeat || e.defaultPrevented) return;
+    const waiting = timer !== 0;
+    clearTimeout(timer);
+    timer = 0;
+    if (e.key !== "Escape") return;
+    if (waiting) twice();
+    else timer = window.setTimeout(() => { timer = 0; once?.(); }, 500);
+  };
+  window.addEventListener("keydown", down);
+  return () => { clearTimeout(timer); window.removeEventListener("keydown", down); };
+}
 
 export const providerState = () => invoke<Provider>("provider_state");
 export const providerSaveKey = (key: string) => invoke<Provider>("provider_save_key", { key });

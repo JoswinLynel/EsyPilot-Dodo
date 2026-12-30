@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 4 are done, and the designs of step 5 wait for approval.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 6 are done. The designs of step 5 were approved on 30 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -245,7 +245,7 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 11. No connection, no credit, key refused.
 12. Settings: allowed apps and folders with Remove, and spoken replies.
 
-**Progress, 30 December 2026 (step 5).** All 12 groups are drawn as 27 boards on the canvas page "Tasks and permissions". They wait for the owner's approval; nothing of them is built.
+**Progress, 30 December 2026 (step 5).** All 12 groups are drawn as 27 boards on the canvas page "Tasks and permissions". The owner approved them on 30 December 2026, with the four choices in D-058.
 
 - **What the unslop check found in the present panel:** it is 440 px high and mostly empty at rest; everything in it is centred, so a list of steps has no place; its note says tasks arrive later; its header names Dodo and not what is happening. No gradients, emoji or loud wording. The direction stays that of D-026.
 - **What changes:** the header says the state in words, with the time. The step trail runs down the panel, one dot for each checked step; a dot that is not checked also differs in shape or has words beside it. Whatever needs the person sits in one place at the bottom. Stop stays in the same place in every state of a task that has not ended. The panel is as tall as its content, at most 560 px, and older steps fold into one line.
@@ -256,6 +256,15 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
   - `Card` needs a heading, a reason, and names with values in place of one line of text; apps need their friendly name with the program file.
   - "Stop and change the words" stops the task and puts the heard text in the field. After a lost connection, a refused key or missing credits the request is put back in the field; the task itself has ended.
 - **Not drawn:** a dark look (EsyPilot has none), and the tray menu, which is Windows' own and only gains "Stop task".
+
+**Progress, 30 December 2026 (step 6).** The panel, the cards, the lists in Settings and "Stop task" in the tray are built. Until step 7 the normal app cannot start a task: Send stays off and says so. The states are shown by `esypilot.exe --show-tasks <file>`, a test mode with scripted tasks that sends nothing and touches no app.
+
+- **Checked** with `node scripts/panel-check.mjs <EsyPilot.exe> <empty folder>`: it plays 21 scripted tasks in the real app, by keyboard, takes a picture of each state and looks for text or buttons that are cut off. First run 104 of 112. Three of the eight failures were wrong expectations or measurements in the script. The other five came from two faults in the panel, both fixed: the steps still to do were missing when a limit was reached, and the text field lost the keyboard when one failed task followed another. After the fixes: 112 of 112.
+- **The unslop check** compared the pictures with the drawings. Changed because of it: the focus ring of a card now follows the panel's round corners; "Not confirmed" says what to do; after a no, the panel says first what was not done. Small differences from the drawings remain: a step is one line ("Fill in cell C4 in Excel") and has no second line for the place; an app's card also names its program file; the replace card names the app but not the document; the limit card says "AI credits" in place of "Gemini credits". In Settings the two lists are side by side only in a wide window, like the other cards.
+- **A card does not take the keyboard:** new check `card_never_takes_the_keyboard` in the self-test, 18 of 18.
+- **Earlier tests on the same build:** unit tests 84 of 84; `--task-test` 8 of 8; automation suite with real Explorer and Excel 86 passed and 1 failed, `apps_focus_window`, which has failed since Milestone 2; `provider-check.mjs` 69 of 69, now also showing that the normal app refuses to start a task. Idle use with the main window closed: 0.00% CPU and 188 MB private memory in one run, against 183 (181 to 213) in Milestone 3's report. No Gemini credits were used.
+- **Not tested:** a screen reader, a second monitor, other text sizes, and tasks with real apps, which are step 7. The script presses its keys inside the page, not through Windows; the self-test covers the shortcut and Esc with real key presses.
+- **Not built yet:** the listening and heard states exist, but no microphone opens; the voice text and "Spoken replies" in Settings come with steps 8 and 9.
 
 ## 11. Order of work
 

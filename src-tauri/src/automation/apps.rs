@@ -133,6 +133,38 @@ pub fn window_app_id(h: HWND) -> Option<String> {
     }
 }
 
+/// The name people know a window's app by: its name on Start, or how the program file describes itself, or `app`, which
+/// is what `identity` gives.
+pub fn friendly(hwnd: isize, app: &str, installed: &[App]) -> String {
+    let h = wins::hwnd(hwnd);
+    let id = window_app_id(h);
+    let on_start = installed.iter().find(|a| a.from_start && (a.id.eq_ignore_ascii_case(app) || id.as_ref().is_some_and(|i| i.eq_ignore_ascii_case(&a.id))));
+    on_start.map(|a| a.name.clone()).or_else(|| if app.ends_with(".exe") { description(&wins::process_info(wins::pid_of(h)).0) } else { None }).unwrap_or_else(|| app.to_string())
+}
+
+/// The program file's own description, such as "Notepad".
+fn description(path: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    let file = HSTRING::from(path);
+    unsafe {
+        let mut data = vec![0u8; GetFileVersionInfoSizeW(&file, None) as usize];
+        if data.is_empty() || GetFileVersionInfoW(&file, None, data.len() as u32, data.as_mut_ptr() as _).is_err() {
+            return None;
+        }
+        let read = |what: &str| {
+            let (mut at, mut len) = (std::ptr::null_mut(), 0u32);
+            (VerQueryValueW(data.as_ptr() as _, &HSTRING::from(what), &mut at, &mut len).as_bool() && !at.is_null() && len > 0).then_some((at as *const u16, len as usize))
+        };
+        let (language, n) = read("\\VarFileInfo\\Translation")?;
+        if n < 4 {
+            return None;
+        }
+        let (text, n) = read(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", language.read_unaligned(), language.add(1).read_unaligned()))?;
+        let text = String::from_utf16_lossy(std::slice::from_raw_parts(text, n));
+        Some(text.trim_end_matches('\0').trim().to_string()).filter(|t| !t.is_empty())
+    }
+}
+
 /// What the person's permission belongs to: the program's file name, or for a Store app its own app id, because all of
 /// them share one host program. Lower case; empty if Windows does not say.
 pub fn identity(hwnd: isize) -> String {
@@ -241,6 +273,13 @@ mod tests {
 
     fn app(name: &str, from_start: bool) -> App {
         App { name: name.into(), id: name.into(), store: false, from_start }
+    }
+
+    #[test]
+    fn a_program_says_what_it_is() {
+        let windows = std::env::var("SystemRoot").unwrap();
+        assert!(description(&format!("{windows}\\explorer.exe")).is_some_and(|d| d.contains("Explorer")));
+        assert_eq!(description("C:\\not there.exe"), None);
     }
 
     #[test]

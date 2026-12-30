@@ -1,9 +1,9 @@
-import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import { StrictMode, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import "../styles/pilot.css";
 import "./main.css";
-import { appState, cursorDemo, providerState, saveSettings, settingNames, type AppState, type Provider, type Settings, type Tone } from "../shared/api";
+import { appState, cursorDemo, onEsc, permitsList, permitsRemove, providerState, saveSettings, settingNames, taskStop, type AppState, type Grant, type Provider, type Settings, type Tone } from "../shared/api";
 import { tones } from "../dodo/character";
 import { Character, pack } from "../dodo/view";
 import { ProviderCard, providerStatus } from "./provider";
@@ -124,21 +124,71 @@ function ShortcutPicker({ shortcut, ok, save, retry }: { shortcut: string; ok: b
   );
 }
 
+const since = (ms: number) => {
+  const d = new Date(ms);
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+};
+
+/** What the person allowed for good. Removing it asks again next time, so it needs no question of its own. */
+function Allowed() {
+  const [all, setAll] = useState<Grant[] | null>(null);
+  const [error, setError] = useState("");
+  const apps = useRef<HTMLHeadingElement>(null), folders = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const load = () => { permitsList().then(setAll, (e) => setError(String(e))); };
+    load();
+    window.addEventListener("focus", load); // a task may have added one meanwhile
+    return () => window.removeEventListener("focus", load);
+  }, []);
+  const card = (kind: Grant["kind"], title: string, head: typeof apps, lead: string, none: string, how: string, end?: ReactNode) => {
+    const list = all?.filter((g) => g.kind === kind) ?? [];
+    const remove = (g: Grant) => { setError(""); permitsRemove(g).then((l) => { setAll(l); head.current?.focus(); }, (e) => setError(String(e))); };
+    return (
+      <section className="card" aria-label={title}>
+        <div className="card-head"><h2 className="card-title" tabIndex={-1} ref={head}>{title}</h2></div>
+        {list.length > 0 && <p className="small card-lead">{lead}</p>}
+        {list.map((g) => (
+          <div className="row" key={g.id}>
+            <div className="row-text">{g.name}<span className="small">{g.id === g.name ? "Since" : `${g.id}, since`} {since(g.since_ms)}</span></div>
+            <button className="btn" aria-label={`Remove ${g.name}`} onClick={() => remove(g)}>Remove</button>
+          </div>
+        ))}
+        {all && list.length === 0 && <Empty title={none}>{how}</Empty>}
+        {end}
+      </section>
+    );
+  };
+  return (
+    <>
+      {error && <div className="banner" role="alert"><Icon id="i-alert" /><p>{error}</p></div>}
+      <div className="grid">
+        {card("app", "Allowed apps", apps, "EsyPilot uses these without asking. What their windows show is sent to Google during a task.", "No apps yet", "When a task needs an app, EsyPilot asks. If you choose Always, the app is listed here.",
+          <p className="small never">Never used, even if you ask: password managers, banking and payment apps, terminals, and programs run as administrator.</p>)}
+        {card("folder", "Allowed folders", folders, "EsyPilot looks in these without asking. File names are sent to Google during a task.", "No folders yet", "When a task needs to look in a folder, EsyPilot asks. If you choose Always, the folder is listed here.")}
+      </div>
+    </>
+  );
+}
+
 function App() {
   const [page, setPage] = useState<Page>("home");
   const [state, setState] = useState<AppState | null>(null);
   const [error, setError] = useState("");
   const [provider, setProvider] = useState<Provider | null>(null);
+  const [toProvider, setToProvider] = useState(0);
+  const openProvider = () => { setPage("settings"); setToProvider((n) => n + 1); };
+  useEffect(() => { if (toProvider) document.getElementById("ai")?.focus(); }, [toProvider, !!provider && !!state]);
   useEffect(() => {
     appState().then(setState);
     providerState().then(setProvider);
-    const un = [listen<AppState>("settings", (e) => setState(e.payload)), listen<Provider>("provider", (e) => setProvider(e.payload))];
+    const un: Promise<() => void>[] = [listen<AppState>("settings", (e) => setState(e.payload)), listen<Provider>("provider", (e) => setProvider(e.payload))];
+    // The panel can send the person here: as the address of a new window, or as a message to an open one.
+    const go = (place: string) => { if (place === "key") openProvider(); else if (place === "settings") setPage("settings"); };
+    go(location.hash.slice(1));
+    un.push(listen<string>("go", (e) => go(e.payload)));
     return () => un.forEach((u) => u.then((f) => f()));
   }, []);
-  const openProvider = () => {
-    setPage("settings");
-    requestAnimationFrame(() => document.getElementById("ai")?.focus());
-  };
+  useEffect(() => onEsc(() => taskStop()), []);
   const ai = providerStatus(provider);
   const change = (next: Partial<Settings>) => {
     if (!state) return;
@@ -248,6 +298,7 @@ function App() {
             <>
               <Head title="Settings" />
               {provider && <ProviderCard p={provider} set={setProvider} />}
+              <Allowed />
               <div className="grid">
                 <section className="card" aria-label="Dodo"><div className="card-head"><h2 className="card-title">Dodo</h2></div><DodoControls s={s} change={change} /></section>
                 <section className="card" aria-label="Agent cursor">

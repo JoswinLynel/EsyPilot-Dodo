@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "dodo",
-  "description": "Dodo's window: reads the app's state and asks for its size and opens or closes its panel. It cannot change settings.",
+  "description": "Dodo's window: reads the app's state, asks for its size, opens or closes its panel, and shows, answers and stops tasks. It cannot change settings, permissions or the key.",
   "windows": ["dodo"],
-  "permissions": ["core:default", "allow-app-state", "allow-dodo-layout"]
+  "permissions": ["core:default", "allow-app-state", "allow-dodo-layout", "allow-task-view", "allow-task-start", "allow-task-answer", "allow-task-pause", "allow-task-stop", "allow-task-dismiss", "allow-panel-open"]
 }

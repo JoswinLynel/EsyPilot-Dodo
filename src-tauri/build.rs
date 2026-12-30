@@ -12,6 +12,15 @@ const COMMANDS: &[&str] = &[
     "provider_test",
     "provider_stop",
     "provider_page",
+    "task_view",
+    "task_start",
+    "task_answer",
+    "task_pause",
+    "task_stop",
+    "task_dismiss",
+    "panel_open",
+    "permits_list",
+    "permits_remove",
 ];
 
 fn main() {

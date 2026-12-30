@@ -39,17 +39,17 @@ body { background: linear-gradient(90deg, var(--tint) 0px, var(--tint-soft) 260p
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px; align-items: start; }
 .row { display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 12px 20px; border-top: 1px solid var(--line); }
 .row:first-of-type { border-top: 0; }
-.row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row-text { overflow-wrap: anywhere; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row-actions { display: flex; align-items: center; gap: 12px; }
 .preview { width: 64px; height: 64px; flex: none; border-radius: 16px; background: var(--moss-wash); display: flex; align-items: flex-end; justify-content: center; overflow: hidden; }
 .swatches { display: flex; gap: 8px; }
 .swatch { width: 28px; height: 28px; padding: 0; border-radius: 14px; border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(26, 29, 25, 0.12); }
 .swatch[aria-checked="true"] { border-color: var(--moss); }
-.path { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
 .warn { display: flex; align-items: center; gap: 8px; margin: 0 20px 16px; padding: 8px 12px; border-radius: 12px; background: var(--careful-wash); color: #6e4006; font-size: 13px; }
 .help p + p { margin-top: 10px; }
 .help { padding: 20px; }
-.keys { display: inline-flex; gap: 4px; }
+.card-lead { padding: 0 20px 12px; }
+.never { padding: 14px 20px 18px; border-top: 1px solid var(--line); }
 .hint { margin: 0 20px 12px; }
 .banner p { flex: 1; }
 .warn .btn, .banner .btn { margin-left: auto; flex: none; }

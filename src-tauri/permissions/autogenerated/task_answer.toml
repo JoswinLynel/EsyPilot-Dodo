@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-task-answer"
+description = "Enables the task_answer command without any pre-configured scope."
+commands.allow = ["task_answer"]
+
+[[permission]]
+identifier = "deny-task-answer"
+description = "Denies the task_answer command without any pre-configured scope."
+commands.deny = ["task_answer"]

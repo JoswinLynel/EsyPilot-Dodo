@@ -18,8 +18,40 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-pub fn grant_app(c: &Connection, app: &str, provider: &str) -> rusqlite::Result<()> {
-    c.execute("INSERT OR REPLACE INTO app_grants (app, granted_ms, provider) VALUES (?1, ?2, ?3)", params![app.to_lowercase(), now_ms(), provider]).map(|_| ())
+/// `name`: the app's name as the person saw it on the card.
+pub fn grant_app(c: &Connection, app: &str, name: &str, provider: &str) -> rusqlite::Result<()> {
+    c.execute("INSERT OR REPLACE INTO app_grants (app, name, granted_ms, provider) VALUES (?1, ?2, ?3, ?4)", params![app.to_lowercase(), name, now_ms(), provider]).map(|_| ())
+}
+
+/// A permission as Settings lists it.
+#[derive(serde::Serialize, Debug)]
+pub struct Grant {
+    /// "app" or "folder".
+    pub kind: &'static str,
+    /// The program file, Store app id or path.
+    pub id: String,
+    pub name: String,
+    pub since_ms: i64,
+}
+
+pub fn list(c: &Connection, provider: &str) -> rusqlite::Result<Vec<Grant>> {
+    let apps = c.prepare("SELECT app, name, granted_ms FROM app_grants WHERE provider = ?1")?.query_map([provider], |r| {
+        let (id, name): (String, String) = (r.get(0)?, r.get(1)?);
+        Ok(Grant { kind: "app", name: if name.is_empty() { id.clone() } else { name }, id, since_ms: r.get(2)? })
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let folders = c.prepare("SELECT path, granted_ms FROM folder_grants WHERE provider = ?1")?.query_map([provider], |r| {
+        let id: String = r.get(0)?;
+        let name = Path::new(&id).file_name().map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned());
+        Ok(Grant { kind: "folder", name, id, since_ms: r.get(1)? })
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut all: Vec<Grant> = apps.into_iter().chain(folders).collect();
+    all.sort_by_key(|g| g.name.to_lowercase());
+    Ok(all)
+}
+
+pub fn remove(c: &Connection, provider: &str, kind: &str, id: &str) -> rusqlite::Result<()> {
+    let sql = if kind == "app" { "DELETE FROM app_grants WHERE provider = ?1 AND app = ?2" } else { "DELETE FROM folder_grants WHERE provider = ?1 AND path = ?2" };
+    c.execute(sql, params![provider, id]).map(|_| ())
 }
 
 pub fn grant_folder(c: &Connection, path: &Path, can_change: bool, provider: &str) -> rusqlite::Result<()> {
@@ -61,7 +93,7 @@ mod tests {
         crate::storage::migrate(&c).unwrap();
         assert!(!Permits::load(&c, "g").app("C:\\Windows\\notepad.exe"), "nothing granted");
         assert!(!Permits::load(&c, "g").pointer, "the real pointer is the person's");
-        grant_app(&c, "Fixture.EXE", "g").unwrap();
+        grant_app(&c, "Fixture.EXE", "Fixture", "g").unwrap();
         let root = std::env::temp_dir().join(format!("esypilot-permits-{}", std::process::id()));
         let inside = root.join("granted");
         let outside = root.join("other");

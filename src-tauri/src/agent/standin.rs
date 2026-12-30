@@ -52,7 +52,7 @@ struct Writer {
 impl Hands for Writer {
     fn check(&mut self, call: &ToolCall) -> Check {
         let what = format!("{} line", call.name);
-        if call.name == "send" { Check::Ask(Card { shown: what.clone(), kept: what, permission: false, stamp: 0 }) } else { Check::Go(what) }
+        if call.name == "send" { Check::Ask(Card { title: what.clone(), kept: what, ..Card::default() }) } else { Check::Go(what) }
     }
 
     fn allow(&mut self, _: &ToolCall, _: bool) {}
@@ -81,7 +81,7 @@ pub fn start_with(db: Arc<Mutex<Connection>>, hold: Option<State>, busy: Duratio
         vec![("finish", json!({"summary": "Model summary."}))],
     ]);
     script.hold = hold;
-    super::start(db, "The person's request", Box::new(script), Box::new(Writer { file: file.into(), hold, busy }), LIMITS)
+    super::start(db, "The person's request", false, Box::new(script), Box::new(Writer { file: file.into(), hold, busy }), LIMITS)
 }
 
 pub fn start(db: Arc<Mutex<Connection>>, hold: Option<State>, file: &Path) -> Option<Arc<Control>> {

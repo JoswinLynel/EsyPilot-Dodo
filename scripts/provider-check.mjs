@@ -319,6 +319,7 @@ try {
   const commands = { provider_state: {}, provider_save_key: { key: "x" }, provider_remove_key: {}, provider_set_model: { model: "x" }, provider_test: {}, provider_stop: {}, provider_page: { page: "x" } };
   const refused = await dodo.js(`Promise.all(Object.entries(${JSON.stringify(commands)}).map(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a).then(() => c + " ALLOWED", (e) => String(e)))).then((r) => r.join(" | "))`);
   check("Dodo's window can use none of it", refused.split("not allowed").length === 8, refused.slice(0, 160));
+  check("the normal app starts no task", (await dodo.js("window.__TAURI_INTERNALS__.invoke('task_start', { request: 'Read my timesheet', heard: false }).then(() => 'started', String)")).includes("cannot do tasks yet"));
   check("only the main window's own page list opens", (await w.js("window.__TAURI_INTERNALS__.invoke('provider_page', { page: 'https://example.com' }).then(() => 'opened', String)")).includes("does not know"));
   await collect();
 } catch (e) {
