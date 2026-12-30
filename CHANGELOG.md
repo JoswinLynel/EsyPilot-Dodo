@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Milestone 4: the assistant (under way)
+### Milestone 4: the assistant (approved 30 December 2026; memory and three typing checks open)
 
 - Plan approved with D-042 to D-049 ([m4-plan.md](docs/milestones/m4-plan.md)).
 - Step 1, under way: an experiment that shows when Windows lets EsyPilot bring a window to the front (`scripts/front-test.ps1`). The refusal is reproduced in a rehearsal; in the owner's run Windows allowed all 130 changes. EsyPilot now sets the focus only in the window already in front (D-050); when Windows refuses, nothing is typed (`front_refused_types_nothing`).

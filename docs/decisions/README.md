@@ -66,7 +66,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-060 | Opening an app the person did not name asks every time | Accepted (owner, 30 Dec) |
 | D-061 | Voice in: `whisper-rs` and `cpal`, a short window with a check for repetition, and the microphone opened at the press | Accepted (owner agreed to the libraries and model files, 30 Dec); the rest reported with step 8 |
 | D-062 | Voice out through Windows' own voices and `waveOut`; every action waits for the agent cursor to arrive | Accepted; reported to the owner with step 9, tried by the owner 30 Dec |
-| D-063 | The graphics chip keeps drawing the windows (settles D-029) | Proposed with the Milestone 4 report |
+| D-063 | The graphics chip keeps drawing the windows (settles D-029) | Accepted (owner, with Milestone 4, 30 Dec) |
 
 ## D-001 One Rust core process; windows are views
 

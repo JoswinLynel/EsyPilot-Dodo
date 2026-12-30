@@ -1,6 +1,6 @@
 # Milestone 4 report: the assistant
 
-Date: 30 December 2026. **Waiting for the owner's approval.** Built on branch `milestone-4`. Scope from the [plan](m4-plan.md): hold Win+Alt+Space, say what you want, and EsyPilot does it in your apps, asking first where it should.
+Date: 30 December 2026. **Approved by the owner on 30 December 2026**, with the two criteria that are not met in full and the open items in section 5. Built on branch `milestone-4` and merged into main on 30 December 2026. Scope from the [plan](m4-plan.md): hold Win+Alt+Space, say what you want, and EsyPilot does it in your apps, asking first where it should.
 
 **It works with Gemini 3.8 Flash.** Two of the nine exit criteria are not met in full (memory, and three checks of Milestone 2). The other seven are met.
 
@@ -15,7 +15,7 @@ Date: 30 December 2026. **Waiting for the owner's approval.** Built on branch `m
 | A stand-in for Google records everything sent, and holds no password, no text from an app not allowed and no other window's text | **Met**, in two tests (section 2) |
 | Every task records its time per stage and its tokens; all 12 stay inside the limits | **Met.** Most sent: 26,047 of 300,000 tokens. Longest: 22 s |
 | Idle CPU and memory do not rise beyond the usual spread | **CPU met. Memory not met:** 17 to 24 MB more than Milestone 2 (section 3) |
-| The memory-saving drawing mode is measured again and decided | **Measured.** Recommendation: leave it off (D-063) |
+| The memory-saving drawing mode is measured again and decided | **Measured.** Left off (D-063, accepted with the milestone) |
 | Milestones 1 to 3 give the same results as before | **Not met in full.** Three typing checks of Milestone 2 now fail (section 2). The rest is as before |
 
 ## 2. Tests
@@ -107,8 +107,6 @@ Decisions: D-042 to D-063 in the [decision log](../decisions/README.md).
 ## 5. Open
 
 For the owner:
-- Approval of the milestone.
-- D-063, the drawing mode: the recommendation counts as accepted with the approval, unless the owner says otherwise.
 - In step 7 a test sent the owner's account name, email address and names of recent files to Google; it cannot be taken back. Its recording is still on this PC, and the owner decides whether it is deleted.
 - `--find-key` in the owner's own PowerShell (from Milestone 3).
 

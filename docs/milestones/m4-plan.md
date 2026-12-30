@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 9 are done. Step 10 is in the [report](m4-report.md), which waits for the owner's approval. The designs of step 5 were approved on 30 December 2026.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. All ten steps are done; the [report](m4-report.md) was approved and the `milestone-4` branch merged into main on 30 December 2026. The designs of step 5 were approved on 30 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
