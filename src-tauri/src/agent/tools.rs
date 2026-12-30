@@ -108,6 +108,8 @@ pub struct Desk {
     permits: Permits,
     /// The permissions given for this task only.
     once: Permits,
+    /// The person's own words in this task: an app they name there opens without a card.
+    heard: Vec<String>,
     /// The app the last checked call is about.
     place: String,
     installed: Option<Vec<App>>,
@@ -134,7 +136,7 @@ impl Desk {
         use std::hash::{BuildHasher, RandomState};
         let permits = Permits::load(&db.lock().unwrap(), provider);
         Desk {
-            db, provider, sent_to, permits, once: Permits::default(), place: String::new(), installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], opened: None, ours: HashMap::new(),
+            db, provider, sent_to, permits, once: Permits::default(), heard: vec![], place: String::new(), installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], opened: None, ours: HashMap::new(),
             mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None,
         }
     }
@@ -303,7 +305,7 @@ impl Desk {
         match step {
             Step::FindApps(_) => Ok(Check::Go("Look for an app".into())),
             Step::Windows => Ok(Check::Go("Look at the open windows".into())),
-            Step::OpenApp(a) => match rules::open_app(a) {
+            Step::OpenApp(a) => match rules::open_app(a, self.heard.iter().any(|t| rules::named(t, &a.name))) {
                 Rule::Go => Ok(Check::Go(format!("Open {}", a.name))),
                 Rule::Refuse(why) => Err(why.into()),
                 Rule::Ask(why) => Ok(Check::Ask(Card { title: format!("Open {}?", named(&a.name, 200)), why: why.into(), kept: format!("Open {}", a.name), yes: "Open it".into(), no: "Don’t open".into(), ..Card::default() })),
@@ -475,7 +477,7 @@ impl Desk {
             Step::FindApps(name) => {
                 let all = self.all_apps()?;
                 let hits = apps::find(&all, &name);
-                let usable: Vec<App> = hits.iter().filter(|a| !matches!(rules::open_app(a), Rule::Refuse(_))).take(10).map(|a| (*a).clone()).collect();
+                let usable: Vec<App> = hits.iter().filter(|a| !matches!(rules::open_app(a, true), Rule::Refuse(_))).take(10).map(|a| (*a).clone()).collect();
                 if usable.is_empty() {
                     return told("Nothing usable found.", if hits.is_empty() { "No installed app has that name.".into() } else { "EsyPilot never uses the apps with that name.".into() });
                 }
@@ -628,6 +630,10 @@ impl Hands for Desk {
             None => String::new(),
         };
         step.and_then(|s| self.judge(&s)).unwrap_or_else(Check::Refuse)
+    }
+
+    fn heard(&mut self, words: &str) {
+        self.heard.push(words.into());
     }
 
     fn place(&self) -> String {
@@ -882,6 +888,18 @@ mod tests {
         ] {
             refused(&mut d, name, args);
         }
+    }
+
+    #[test]
+    fn an_app_nobody_named_asks_before_it_opens() {
+        let mut d = desk();
+        d.apps.push(App { name: "Notepad".into(), id: "notepad.exe".into(), store: false, from_start: true });
+        let open = call("open_app", json!({"app": "a1"}));
+        d.heard("Find the latest PDF");
+        let Check::Ask(card) = d.check(&open) else { panic!("must ask") };
+        assert!(card.title == "Open Notepad?" && !card.permission, "{card:?}");
+        d.heard("Use Notepad for it");
+        assert!(matches!(d.check(&open), Check::Go(_)));
     }
 
     #[test]

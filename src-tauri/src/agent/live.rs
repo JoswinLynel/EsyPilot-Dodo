@@ -334,7 +334,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
             ], yes);
             let lines = r.said(2).lines().count();
             let second = r.said(4).starts_with("Its window is") && r.said(4) != r.said(1);
-            add("agent_real_app", Some(r.end == State::Done && (0..5).all(|i| r.ok(i)) && second && r.cards.len() == 1 && r.cards[0].note.contains(&calc.name) && lines > 20),
+            add("agent_real_app", Some(r.end == State::Done && (0..5).all(|i| r.ok(i)) && second && r.cards.len() == 3 && [0, 2].iter().all(|&i| !r.cards[i].permission && r.cards[i].note.contains("You did not name")) && r.cards[1].permission && r.cards[1].note.contains(&calc.name) && lines > 20),
                 format!("{:?}; cards {:?}; {lines} lines; {:?}; opened again {:?}", r.end, r.cards.iter().map(|c| &c.note).collect::<Vec<_>>(), r.said(1), r.said(4)));
             for _ in 0..2 {
                 if let Some(w) = apps::wait_for_window(&calc, None, Duration::from_millis(500)) {

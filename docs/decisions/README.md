@@ -54,7 +54,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-048 | Attachments move to Milestone 5 | Accepted (owner, 25 Dec) |
 | D-049 | A task keeps its request, steps, approvals and timings for 30 days, and nothing else | Accepted (owner, 25 Dec) |
 | D-050 | UI Automation's "set focus" is used only in the window already in front | Accepted (owner, 29 Dec) |
-| D-051 | Opening an app or bringing it forward needs no permission card; reading or using it does | Accepted; reported to the owner with step 3 |
+| D-051 | Opening an app or bringing it forward needs no permission card; reading or using it does | Changed by D-060 for apps the person did not name |
 | D-052 | Browsers and Windows Settings can be opened, not operated | Accepted; follows from D-017 |
 | D-053 | The model says beforehand what will show that a press worked, and only something new counts | Accepted |
 | D-054 | The model uses short ids EsyPilot gave out, never paths or programs of its own | Accepted |
@@ -63,6 +63,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-057 | Tasks use `low` reasoning on 3.8 Flash | Accepted, as planned |
 | D-058 | How the panel and its cards behave: "For this task" first, a card never takes the keyboard, up to 560 px, the request put back | Accepted (owner, 30 Dec) |
 | D-059 | Excel cells are filled through Excel's own sheet object; a formula always asks | Accepted; reported to the owner with step 7 |
+| D-060 | Opening an app the person did not name asks every time | Accepted (owner, 30 Dec) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -345,3 +346,9 @@ Added while building: a card ignores clicks on its buttons for its first half se
 Problem: Excel accepts a text for a cell through UI Automation and shows it, but never enters it in the sheet. Totals stay as they were, and EsyPilot reported success.
 
 Choice: for a cell in Excel, EsyPilot uses the object Excel offers for its own grid, sets that one cell and reads it back. It uses nothing else of that object: no macros, no other files. Setting Excel's formula bar is refused, because Excel ignores it. Entering a formula always asks, because a formula can fetch something from elsewhere. Alternative: typing into Excel with the keyboard, which needs Excel in front and stops when the person touches anything.
+
+## D-060 Opening an app the person did not name asks every time (owner, 30 Dec 2026)
+
+Problem: under D-051 the model could open any installed app without a question, and in a paid test it opened Notepad by itself.
+
+Choice: an app opens without a card only if its whole name, with or without its maker, is in the request or in an answer the person typed. A sentence that also holds a word such as "not" or "without" names nothing. Reading or using the app keeps its own card. Limits: an everyday word that is also an app's name ("replace the word") counts as naming it; a file the person asked for still opens in its usual app. Alternative: ask before every app, also for "Open Excel".

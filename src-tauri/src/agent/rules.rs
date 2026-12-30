@@ -78,7 +78,21 @@ pub fn open_only(app: &str) -> Option<&'static str> {
     SYSTEM.iter().any(|s| app.starts_with(s)).then_some("EsyPilot can open Windows' settings but does not change them.")
 }
 
-pub fn open_app(app: &App) -> Rule {
+/// Whether the person named this app: its whole name, with or without its maker. Words with a "no" in them name nothing,
+/// because "not in Notepad" would otherwise open it.
+/// shortcut: everyday words that are also apps ("replace the word") count as naming them, until requests are really parsed.
+pub fn named(said: &str, app: &str) -> bool {
+    const NO: &[&str] = &["not", "no", "never", "without", "don", "dont", "except", "instead", "avoid", "ne", "pas", "sans", "nicht", "kein", "keine", "ohne", "statt"];
+    let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+    let (said, mut app) = (words(said), words(app));
+    if app.len() > 1 && matches!(app[0].as_str(), "microsoft" | "google") {
+        app.remove(0);
+    }
+    !app.is_empty() && !said.iter().any(|w| NO.contains(&w.as_str())) && said.windows(app.len()).any(|w| w == app)
+}
+
+/// `named`: the person named this app. Opening any other one asks (owner, D-060).
+pub fn open_app(app: &App, named: bool) -> Rule {
     let id = app.id.to_lowercase();
     let file = id.rsplit(['\\', '/']).next().unwrap_or("");
     if let Some(why) = never(&app.name).or_else(|| never(file)) {
@@ -93,7 +107,7 @@ pub fn open_app(app: &App) -> Rule {
     if id.contains("://") || file.ends_with(".url") {
         return Ask("It opens a web page.");
     }
-    Go
+    if named { Go } else { Ask("You did not name this app.") }
 }
 
 /// Folders that are never searched: another computer's, a whole drive, everybody's or one person's whole folder, and
@@ -304,13 +318,25 @@ mod tests {
 
     #[test]
     fn opening_apps_and_files() {
-        let app = |name: &str, id: &str| open_app(&App { name: name.into(), id: id.into(), store: false, from_start: true });
+        let any = |name: &str, id: &str, named| open_app(&App { name: name.into(), id: id.into(), store: false, from_start: true }, named);
+        let app = |name: &str, id: &str| any(name, id, true);
+        assert!(matches!(any("Notepad", "notepad.exe", false), Ask(_)) && matches!(any("Command Prompt", "cmd.exe", false), Refuse(_)));
         assert_eq!(app("Excel", "Microsoft.Office.EXCEL.EXE.15"), Go);
         assert_eq!(app("Google Chrome", "Chrome"), Go);
         assert!(matches!(app("Uninstall Thing", "x"), Ask(_)) && matches!(app("Thing help", "https://thing.example"), Ask(_)));
         assert!(matches!(app("Tools", "{1AC14E77}\\WindowsPowerShell\\v1.0\\powershell.exe"), Refuse(_)) && matches!(app("Start server", "C:\\x\\start.bat"), Refuse(_)));
         assert_eq!(open_file(Path::new("C:\\x\\a.PDF")), Go);
         assert!(matches!(open_file(Path::new("C:\\x\\a.xlsm")), Ask(_)) && matches!(open_file(Path::new("C:\\x\\a")), Ask(_)));
+    }
+
+    #[test]
+    fn an_app_is_named_by_its_whole_name() {
+        for (said, app) in [("Open Excel", "Excel"), ("add it up in excel.", "Microsoft Excel"), ("Open Google Chrome", "Google Chrome"), ("start chrome", "Google Chrome"), ("use Paint 3D", "Paint 3D")] {
+            assert!(named(said, app), "{said}: {app}");
+        }
+        for (said, app) in [("Find the latest PDF", "Notepad"), ("Open Paint", "Paint 3D"), ("Excellent", "Excel"), ("Write it down, but not in Notepad", "Notepad"), ("don’t open Word", "Word"), ("Open it", "Microsoft"), ("", ""), ("Open", "…")] {
+            assert!(!named(said, app), "{said}: {app}");
+        }
     }
 
     #[test]

@@ -133,6 +133,7 @@ async function tasks() {
   await shot("task-open");
   ps("Get-Process CalculatorApp | Stop-Process"); // it was closed before this check
   await sleep(1500);
+  const another = ps("(Start-Process charmap.exe -PassThru).Id").trim(); // so that some other window is open for "no other window's title"
   await type("What is 6 times 7? Use Calculator.");
   check("the first use of an app asks", await shows("Don’t allow", 25000) && (await panel()).includes("Google"), await panel());
   await shot("task-permission");
@@ -150,6 +151,7 @@ async function tasks() {
   const open = bodies[1].input.filter((s) => s.type === "function_result").at(-1).result[0].text.split("\n").filter((l) => /^w\d+ /.test(l));
   const rest = open.reduce((s, l) => s.replaceAll(JSON.stringify(l).slice(1, -1), ""), all);
   const leaked = elsewhere.filter((t) => rest.includes(JSON.stringify(t).slice(1, -1))).length;
+  ps(`Stop-Process -Id ${another}`);
   check("sent: no other window's title", elsewhere.length > 0 && open.length > 1 && !leaked && !open.some((l) => l.includes('"')), `${leaked} of ${elsewhere.length} titles; listed: ${open.join(" / ")}`);
   mode = "slow";
   await type("Wait for the provider");

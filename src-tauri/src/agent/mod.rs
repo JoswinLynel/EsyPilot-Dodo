@@ -165,6 +165,8 @@ impl Last {
 
 pub trait Hands: Send {
     fn check(&mut self, call: &ToolCall) -> Check;
+    /// The person's own words: the request, and each answer they give.
+    fn heard(&mut self, _words: &str) {}
     /// The person gave the permission `check` asked for, for this task or always.
     fn allow(&mut self, call: &ToolCall, always: bool);
     /// Does one action; `yes` is the card the person approved for it. Calls `checking` once the action is handed over and
@@ -362,6 +364,7 @@ pub fn start(db: Arc<Mutex<Connection>>, request: &str, heard: bool, mut brain: 
         prune(&db).unwrap_or_else(|e| warn!("old tasks could not be deleted: {e}"));
         create(&db, request).map_err(|e| warn!("the task could not be saved, so it was not started: {e}")).ok()?
     };
+    hands.heard(request);
     let c = Arc::new(Control::new(request, heard));
     *current = Some(c.clone());
     drop(current);
@@ -491,7 +494,10 @@ impl Task {
             },
             "ask_person" => match words("question") {
                 Some(q) => match self.wait(State::Question, &q, "", None)? {
-                    Said::Words(w) => Ok(w),
+                    Said::Words(w) => {
+                        hands.heard(&w);
+                        Ok(w)
+                    }
                     _ => Err("The person did not answer.".into()), // `Control::answer` lets only words through
                 },
                 None => Err("\"question\" is missing.".into()),
