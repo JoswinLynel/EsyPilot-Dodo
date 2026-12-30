@@ -269,7 +269,11 @@ fn one(db: &Arc<Mutex<Connection>>, job: &Job, scratch: &Path, effort: &'static 
     let log = || -> Vec<String> { windows.iter().flat_map(|w| std::fs::read_to_string(w.cmd.with_extension("json.log")).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>()).collect() };
     let before = log().len();
     let address = crate::provider::address();
-    let key = keys::load_for_paid_test(Service::Gemini.id(), &address).map_err(|e| format!("Windows could not read the key ({}).", e.code()))?.ok_or("No Gemini key is saved in EsyPilot.")?;
+    let key = if address == Service::Gemini.address() {
+        keys::load_for_paid_test(Service::Gemini.id(), &address).map_err(|e| format!("Windows could not read the key ({}).", e.code()))?
+    } else {
+        keys::Secret::new("INVENTED/key".into()) // a stand-in on this PC (scripts/sent-check.mjs), which costs nothing
+    }.ok_or("No Gemini key is saved in EsyPilot.")?;
     let mind = Mind::new(Service::Gemini, &address, key, MODEL, Some(effort), &job.request, |_, _| {}).map_err(|e| e.to_string())?;
     let notes = Arc::new(Mutex::new((Vec::new(), Usage::default())));
     let pids: Vec<u32> = windows.iter().map(|w| w.pid).collect();

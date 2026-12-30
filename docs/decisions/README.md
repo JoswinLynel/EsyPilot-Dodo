@@ -66,6 +66,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-060 | Opening an app the person did not name asks every time | Accepted (owner, 30 Dec) |
 | D-061 | Voice in: `whisper-rs` and `cpal`, a short window with a check for repetition, and the microphone opened at the press | Accepted (owner agreed to the libraries and model files, 30 Dec); the rest reported with step 8 |
 | D-062 | Voice out through Windows' own voices and `waveOut`; every action waits for the agent cursor to arrive | Accepted; reported to the owner with step 9, tried by the owner 30 Dec |
+| D-063 | The graphics chip keeps drawing the windows (settles D-029) | Proposed with the Milestone 4 report |
 
 ## D-001 One Rust core process; windows are views
 
@@ -370,3 +371,7 @@ D-060 counts a spoken request or answer like a typed one.
 Choice, spoken replies: Windows' `SpeechSynthesizer` makes the sound (a British voice, else Windows' own choice) and `waveOut` plays it. Only a question, a card, a pause that needs the person, the end of a task and a problem with a recording are said, one sentence each; longer ones are replaced by a fixed sentence that points to the panel. A step that could not be confirmed is never announced as done. Nothing is said while the microphone is open, and what was missed is not said later. Alternatives: `PlaySound`, which was tried first and could not be cut off from another thread; keeping the speaker open between replies, which starts sooner but keeps Windows from going to sleep. Trade-off: a reply starts about 0.2 s after it appears on screen.
 
 Choice, agent cursor: an action is announced, the cursor glides to its control, and only then is the action carried out, at most half a second later. Reading does not wait. Everything that has to hold for the action (the window in front, the focus, an approval that still matches the window) is checked again after the cursor has arrived, so the wait opens no gap; in a menu the later look compares what is typed in the window, because opening a menu changes the state of its own items. A stop while the cursor is on its way means nothing is done. If the person moves the mouse or presses a key meanwhile, typing, keys and clicks wait until they have been still for as long as the cursor takes, and give up after 3 s; once EsyPilot types or clicks, any input stops it as before (D-033). Alternative: moving the cursor beside the action, which is faster but shows a control after it was already used. Trade-off: up to half a second more per step.
+
+## D-063 The graphics chip keeps drawing the windows
+
+Settles D-029. Choice: leave WebView2's drawing on the graphics chip. Measured on 30 December 2026, three runs each way: without it EsyPilot uses 42 MB less at rest and 68 MB less with a task in the panel, and the panel stays at 60 pictures per second, but scrolling the main window falls from 60 to 30 and its CPU use rises from 3.5% to 14%. Both windows share one setting, so Dodo's window cannot have it alone without a second browser process. Not measured on battery. It is one line to change; look again when the main window is reworked in Milestone 6.

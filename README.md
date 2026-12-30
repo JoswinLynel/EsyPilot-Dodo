@@ -14,12 +14,13 @@ An EsyAI product. Separate from EsyType.
 | 1 Desktop foundation | Approved; manual checks for Esc twice and the shortcut open |
 | 2 Windows automation foundation | Approved; Outlook spike and other items open |
 | 3 Cloud AI foundation | Approved with Gemini only; OpenAI and other items open |
-| 4 The assistant | Plan approved; steps 1 to 9 done |
+| 4 The assistant | Built and tested; waits for the owner's voice tries and approval |
 | 5 to 9 | Not started |
 
 ## Read this first
 
 - [Milestone 4 plan](docs/milestones/m4-plan.md): how EsyPilot will carry out tasks, what it asks first, what is sent to Gemini and what a task may cost.
+- [Milestone 4 report](docs/milestones/m4-report.md): test results, failures included, measurements and what is still open.
 - [Milestone 3 report](docs/milestones/m3-report.md): the Gemini connection, its test results and measurements, and what is still open.
 - [Milestone 2 report](docs/milestones/m2-report.md): the automation engine, its reviews and test results, and what is still open.
 - [Milestone 1 report](docs/milestones/m1-report.md): what was built, the test results and measurements, and what is still open.
