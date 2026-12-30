@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import "../styles/pilot.css";
 import "./dodo.css";
-import { appState, dodoLayout, onEsc, taskDismiss, taskStop, taskView, type AppState, type Mood, type Task } from "../shared/api";
+import { appState, dodoLayout, onEsc, taskDismiss, taskStop, taskView, type AppState, type Mood, type Said, type Task } from "../shared/api";
 import { ended, faceOf, Panel, waits, word } from "./panel";
 import { Character, Face, pack } from "./view";
 
@@ -17,6 +17,7 @@ function Dodo() {
   /** How often the person has asked for the panel's keyboard since it opened. 0: it came up by itself and has none (D-058). */
   const [keys, setKeys] = useState(0);
   const [task, setTask] = useState<Task | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
   const [read, setRead] = useState(0);
   const [height, setHeight] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -25,6 +26,7 @@ function Dodo() {
   const hide = () => {
     setOpen(false);
     setKeys(0);
+    setSaid(null);
     if (task && ended(task)) taskDismiss();
   };
   const now = useRef({ hide, task });
@@ -42,6 +44,7 @@ function Dodo() {
       listen<AppState>("settings", (e) => setState(e.payload)),
       listen<Mood>("assistant://state", (e) => setMood(e.payload)),
       listen("task", look),
+      listen<Said>("voice://said", (e) => { setSaid(e.payload); setOpen(true); }),
       listen("dodo://open-panel", ask),
       listen("dodo://close-panel", () => now.current.hide()),
     ];
@@ -52,8 +55,9 @@ function Dodo() {
     if (task && task.state !== "cancelled" && (waits(task) || ended(task))) setOpen(true);
   }, [task?.state, task?.card]);
   const listening = mood === "listening" && !!state?.voice;
-  useEffect(() => { if (listening) setOpen(true); }, [listening]);
+  useEffect(() => { if (listening) { setOpen(true); setSaid(null); } }, [listening]);
   const running = !!task && !ended(task);
+  useEffect(() => setSaid(null), [task?.state, task?.card]);
   useEffect(() => {
     if (running) return onEsc(() => taskStop(), () => now.current.hide());
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !e.repeat && now.current.hide();
@@ -85,7 +89,7 @@ function Dodo() {
     <div className="dodo-root" style={{ width: size.width }}>
       {open && (
         <div ref={box} className="p-box" style={{ maxHeight: Math.min(560, screen.availHeight - rest.height - PANEL.gap - 24) }}>
-          <Panel state={state} task={task} read={read} mood={mood} keys={keys} onHide={hide} take={() => setKeys((n) => n || 1)} />
+          <Panel state={state} task={task} read={read} said={said} mood={mood} keys={keys} onHide={hide} take={() => setKeys((n) => n || 1)} />
         </div>
       )}
       <div className="dodo-rest">

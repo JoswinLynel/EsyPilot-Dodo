@@ -20,6 +20,9 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1", features = ["sync", "time"] }
 zeroize = "1"
+# Speech to text and the microphone, both on this PC (D-061).
+whisper-rs = "0.16"
+cpal = "0.18"
 windows = { version = "0.62", features = [
   "Foundation",
   "Globalization",
@@ -27,6 +30,7 @@ windows = { version = "0.62", features = [
   "Media_Ocr",
   "Storage_Streams",
   "Win32_Foundation",
+  "Win32_Media_Audio",
   "Win32_Security",
   "Win32_Security_Credentials",
   "Win32_Storage_EnhancedStorage",

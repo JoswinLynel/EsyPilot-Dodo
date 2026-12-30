@@ -67,4 +67,5 @@ html, body.dodo-body { background: transparent !important; min-height: 0; margin
 .p-foot { flex: none; padding: 10px 20px 14px; border-top: 1px solid var(--line); }
 .voice { display: flex; align-items: center; justify-content: center; gap: 6px; height: 40px; }
 .voice span { border-radius: 50%; background: var(--moss); }
+.voice.quiet span { width: 4px; height: 4px; }
 .center { text-align: center; }

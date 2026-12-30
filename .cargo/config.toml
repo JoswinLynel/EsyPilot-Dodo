@@ -2,3 +2,16 @@
 # (EsyType learnt this on 2 Dec 2026: "MSVCP140.dll was not found").
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# whisper.cpp, as in EsyType. Without the first two lines the `cmake` crate drops /O2 and it runs about 7 times slower;
+# /MT and the runtime library match crt-static above. It is built for AVX2, FMA and F16C (PCs from about 2013 on) and not
+# for the PC that builds it, or it would crash on others; speech::missing says so where they are absent.
+[env]
+CMAKE_C_FLAGS_RELEASE = "/MT /O2 /Ob2 /DNDEBUG"
+CMAKE_CXX_FLAGS_RELEASE = "/MT /O2 /Ob2 /DNDEBUG"
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"

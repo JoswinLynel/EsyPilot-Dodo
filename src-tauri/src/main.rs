@@ -11,10 +11,11 @@ mod overlay;
 mod panel;
 mod provider;
 mod selftest;
+mod speech;
 mod storage;
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use storage::Settings;
@@ -36,8 +37,7 @@ pub struct Shared {
     dodo_menu: Mutex<Option<CheckMenuItem<Wry>>>,
     pub stop_menu: Mutex<Option<MenuItem<Wry>>>,
     shortcut_ok: Mutex<bool>,
-    held: Mutex<Option<(u64, Instant)>>,
-    presses: AtomicU64,
+    held: Mutex<Option<Instant>>,
     pub state: Mutex<&'static str>,
     pub esc_twice: AtomicU32,
     /// The window that had the focus before Dodo's panel opened, to give it back.
@@ -60,7 +60,7 @@ pub struct AppState {
     data_dir: String,
     /// Whether tasks can be sent: "ready", or what is missing (`panel::tasks`).
     tasks: &'static str,
-    /// The microphone works. The panel does not offer it before that.
+    /// This PC can turn speech into text. The panel offers to talk only then.
     voice: bool,
 }
 
@@ -85,7 +85,7 @@ fn browser_dir() -> std::path::PathBuf {
 
 /// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
 /// never writes a database, a permission or a log into the person's own folder.
-const TEST_MODES: [&str; 9] = ["--show-tasks", "--task-test", "--task-hold", "--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test", "--gemini-tasks"];
+const TEST_MODES: [&str; 10] = ["--voice-test", "--show-tasks", "--task-test", "--task-hold", "--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test", "--gemini-tasks"];
 
 /// Why `test` cannot be a test's data folder, if it cannot: unset, not a full path, or the person's own folder, inside
 /// it or holding it.
@@ -128,7 +128,7 @@ pub fn app_state_of(app: &AppHandle) -> AppState {
         version: env!("CARGO_PKG_VERSION"),
         data_dir: data_dir().display().to_string(),
         tasks: panel::tasks(app),
-        voice: panel::scripted(), // the real microphone comes in step 8; until then only the scripted test shows it
+        voice: panel::scripted() || speech::missing().is_none(),
     };
     st
 }
@@ -402,22 +402,15 @@ pub fn on_shortcut(app: &AppHandle, state: ShortcutState) {
             if held.is_some() {
                 return; // key repeat while held
             }
-            let press = s.presses.fetch_add(1, Ordering::SeqCst) + 1;
-            *held = Some((press, Instant::now()));
-            let app = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(HOLD_MS));
-                if app.state::<Shared>().held.lock().unwrap().is_some_and(|(p, _)| p == press) {
-                    set_state(&app, "listening"); // speech arrives in Milestone 4; Dodo shows it is listening
-                }
-            });
+            *held = Some(Instant::now());
+            speech::press(app);
         }
         ShortcutState::Released => {
-            let Some((_, at)) = s.held.lock().unwrap().take() else { return };
-            if at.elapsed() < Duration::from_millis(HOLD_MS) {
+            let Some(at) = s.held.lock().unwrap().take() else { return };
+            let tap = at.elapsed() < Duration::from_millis(HOLD_MS);
+            speech::release(!tap);
+            if tap {
                 let _ = app.emit_to("dodo", "dodo://open-panel", ());
-            } else {
-                set_state(app, "idle");
             }
         }
     }
@@ -426,6 +419,7 @@ pub fn on_shortcut(app: &AppHandle, state: ShortcutState) {
 fn on_esc_twice(app: &AppHandle) {
     let s = app.state::<Shared>();
     let running = agent::stop_current();
+    speech::cancel();
     s.esc_twice.fetch_add(1, Ordering::SeqCst);
     info!("Esc twice: stop requested (task running: {running})");
     *s.held.lock().unwrap() = None;
@@ -480,6 +474,9 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--task-hold") {
         std::process::exit(agent::standin::hold(&args[i + 1..])); // the program the test above kills
     }
+    if let Some(i) = args.iter().position(|a| a == "--hear") {
+        std::process::exit(speech::trial::hear(&args[i + 1..])); // turns sound clips into text; starts nothing else
+    }
     if let Some(i) = args.iter().position(|a| a == "--inspect") {
         std::process::exit(automation::inspect::run(&args[i + 1..])); // the developer inspector (D-030); starts nothing else
     }
@@ -521,6 +518,7 @@ fn main() {
     let interrupt_test = args.iter().position(|a| a == "--interrupt-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let mouse_check = args.iter().position(|a| a == "--mouse-check").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let front_test = args.iter().position(|a| a == "--front-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let voice_test = args.iter().position(|a| a == "--voice-test").map(|i| args[i + 1..].to_vec());
     let gemini_tasks = args.iter().position(|a| a == "--gemini-tasks").map(|i| args[i + 1..].to_vec());
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
@@ -545,7 +543,6 @@ fn main() {
             stop_menu: Mutex::new(None),
             shortcut_ok: Mutex::new(false),
             held: Mutex::new(None),
-            presses: AtomicU64::new(0),
             state: Mutex::new("idle"),
             esc_twice: AtomicU32::new(0),
             focus_before_panel: Mutex::new(0),
@@ -591,6 +588,8 @@ fn main() {
                 automation::suite::mouse_check(h, out);
             } else if let Some(out) = front_test.clone() {
                 automation::front::run(h, out);
+            } else if let Some(args) = voice_test.clone() {
+                speech::trial::run(h, args);
             } else if let Some(args) = gemini_tasks.clone() {
                 agent::trial::run(h, args); // uses the person's key and money, up to the amount in the arguments
             }

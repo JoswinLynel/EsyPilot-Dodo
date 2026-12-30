@@ -64,6 +64,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-058 | How the panel and its cards behave: "For this task" first, a card never takes the keyboard, up to 560 px, the request put back | Accepted (owner, 30 Dec) |
 | D-059 | Excel cells are filled through Excel's own sheet object; a formula always asks | Accepted; reported to the owner with step 7 |
 | D-060 | Opening an app the person did not name asks every time | Accepted (owner, 30 Dec) |
+| D-061 | Voice in: `whisper-rs` and `cpal`, a short window with a check for repetition, and the microphone opened at the press | Accepted (owner agreed to the libraries and model files, 30 Dec); the rest reported with step 8 |
 
 ## D-001 One Rust core process; windows are views
 
@@ -352,3 +353,13 @@ Choice: for a cell in Excel, EsyPilot uses the object Excel offers for its own g
 Problem: under D-051 the model could open any installed app without a question, and in a paid test it opened Notepad by itself.
 
 Choice: an app opens without a card only if its whole name, with or without its maker, is in the request or in an answer the person typed. A sentence that also holds a word such as "not" or "without" names nothing. Reading or using the app keeps its own card. Limits: an everyday word that is also an app's name ("replace the word") counts as naming it; a file the person asked for still opens in its usual app. Alternative: ask before every app, also for "Open Excel".
+
+## D-061 Voice in (30 Dec 2026)
+
+Choice, in three parts:
+
+1. **Libraries and files.** `whisper-rs` 0.16 and `cpal` 0.18, as in EsyType, with 25 lockfile entries. The models are Whisper Base English Q5_1 (SHA-256 `4baf70dd...0e2fdd2f`) and Silero 6.2.0 (`2aa269b7...f7fb6987`), in a `models` folder beside the program. EsyPilot's code is its own: nothing is shared with EsyType and no other dictation app is looked for.
+2. **The short window.** Whisper gets a window as long as the speech plus 256 frames instead of the full 30 s. If the text repeats itself, the full window is used. Alternative: always the full window, almost five times slower for a short request (median 1.74 s against 0.36 s).
+3. **The microphone opens when the shortcut goes down,** not 0.3 s later when the press turns out to be a hold; otherwise the first word is lost. The panel shows "Listening" from the first sound that arrives. A tap opens the microphone for a moment too, and what it recorded is dropped. Alternative: open it only after 0.3 s and ask the person to wait for "Listening".
+
+D-060 counts a spoken request or answer like a typed one.

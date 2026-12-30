@@ -1,0 +1,32 @@
+{
+"requests": [
+{"id": "c01", "kind": "request", "ref": "Open Excel."},
+{"id": "c02", "kind": "request", "ref": "Open Notepad."},
+{"id": "c03", "kind": "request", "ref": "Open Google Chrome."},
+{"id": "c04", "kind": "request", "ref": "Open Paint."},
+{"id": "c05", "kind": "request", "ref": "Open Word."},
+{"id": "c06", "kind": "request", "ref": "Open Outlook."},
+{"id": "c07", "kind": "request", "ref": "Please open the calculator."},
+{"id": "c08", "kind": "request", "ref": "Stop."},
+{"id": "c09", "kind": "request", "ref": "Stop it."},
+{"id": "c10", "kind": "request", "ref": "Pause."},
+{"id": "c11", "kind": "request", "ref": "Find the latest PDF in Downloads."},
+{"id": "c12", "kind": "request", "ref": "Open my timesheet."},
+{"id": "c13", "kind": "request", "ref": "The one from last week."},
+{"id": "c14", "kind": "request", "ref": "The first one."},
+{"id": "c15", "kind": "request", "ref": "Make the window full screen and scroll down."},
+{"id": "c16", "kind": "request", "ref": "Write a short note in Notepad that says the meeting is on Friday at ten."},
+{"id": "c17", "kind": "request", "ref": "Do not close the file."},
+{"id": "c18", "kind": "request", "ref": "Which windows are open right now?"},
+{"id": "c19", "kind": "request", "ref": "Put seven and a half in Monday's hours and tell me the total."},
+{"id": "c20", "kind": "request", "ref": "Search my documents for the invoice from June, then open it."}
+],
+"panel": {
+"question": "Find the latest report.",
+"answer": "The second one.",
+"card": "Read my notes.",
+"yes": "Yes.",
+"stop": "Stop.",
+"long": "Search my documents for the invoice from June, then open it. If there are two of them, open the newer one, look for the total on the last page, and tell me how much it is and when it has to be paid."
+}
+}

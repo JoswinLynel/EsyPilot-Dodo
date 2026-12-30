@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { panelOpen, taskAnswer, taskPause, taskStart, taskStop, type AppState, type Card, type Mood, type Step, type Task } from "../shared/api";
+import { panelOpen, taskAnswer, taskPause, taskStart, taskStop, type AppState, type Card, type Mood, type Said, type Step, type Task } from "../shared/api";
 import { Face } from "./view";
 
 export const ended = (t: Task) => ["done", "failed", "cancelled", "interrupted"].includes(t.state);
@@ -9,6 +9,7 @@ const saidNo = (t: Task) => t.steps.at(-1)?.state === "said no";
 /** The state in words, and whether it carries the amber dot. */
 export function word(t: Task | null, mood: Mood): [string, boolean] {
   if (mood === "listening") return ["Listening", false];
+  if (mood === "hearing") return ["One moment", false];
   if (!t) return [mood === "stopped" ? "Stopped" : "Ready", false];
   if (t.stopping) return ["Stopping", false];
   if (t.pausing) return ["Pausing", false];
@@ -199,14 +200,14 @@ function Result({ t }: { t: Task }) {
 
 const VOICE = [4, 4, 5, 7, 10, 14, 10, 16, 20, 14, 18, 12, 8, 11, 7, 5, 4, 4];
 
-export function Panel({ state, task, read, mood, keys, onHide, take }: { state: AppState; task: Task | null; read: number; mood: Mood; keys: number; onHide: () => void; take: () => void }) {
+export function Panel({ state, task, read, said, mood, keys, onHide, take }: { state: AppState; task: Task | null; read: number; said: Said | null; mood: Mood; keys: number; onHide: () => void; take: () => void }) {
   const box = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
   const [again, setAgain] = useState(false);
   const live = !!task && !ended(task);
-  const listening = mood === "listening" && state.voice;
-  const [text, careful] = word(task, listening ? mood : mood === "listening" ? "idle" : mood);
+  const listening = state.voice && (mood === "listening" || mood === "hearing");
+  const [text, careful] = word(task, mood);
   const card = task && waits(task) ? task.card : 0;
   const back = !!task && (again || (task.state === "failed" && !task.unsure && !saidNo(task)));
 
@@ -226,7 +227,7 @@ export function Panel({ state, task, read, mood, keys, onHide, take }: { state: 
   useEffect(() => { if (keys) focus(); }, [keys]);
   useLayoutEffect(() => { if (live && body.current) body.current.scrollTop = body.current.scrollHeight; }, [task?.steps.length, card]);
 
-  const field = live || listening ? "" : `${task?.request}${task?.state}${back}`;
+  const field = live || listening ? "" : `${task?.request}${task?.state}${back}${said?.text}`;
   useEffect(() => { if (keys && document.hasFocus()) focus(); }, [card, task?.state === "understanding", live, listening, field]);
 
   const send = (request: string) => taskStart(request, false);
@@ -238,7 +239,7 @@ export function Panel({ state, task, read, mood, keys, onHide, take }: { state: 
         <Face mood={faceOf(task, mood)} tone={state.settings.tone} size={36} />
         <div className="p-state">
           <div className="p-word">{careful && <span className="dot careful" aria-hidden="true" />}{text}</div>
-          <div className="small num">{listening ? "Let go when you have finished" : task ? under(task, live ? performance.now() - read : 0) : "Nothing running"}</div>
+          <div className="small num">{listening ? (mood === "listening" ? "Let go when you have finished" : "Turning your speech into text") : task ? under(task, live ? performance.now() - read : 0) : "Nothing running"}</div>
         </div>
         {live && !waits(task) && !beginning && <button className="p-round" aria-label="Pause" title="Pause" disabled={task.pausing || task.stopping} onClick={() => taskPause()}><Svg d="M9 6v12M15 6v12" /></button>}
         {live && <button className="btn" disabled={task.stopping} onClick={() => taskStop()}>Stop</button>}
@@ -247,11 +248,13 @@ export function Panel({ state, task, read, mood, keys, onHide, take }: { state: 
       <div className="p-body" ref={body}>
         {listening ? (
           <>
-            <div className="voice" aria-hidden="true">{VOICE.map((d, i) => <span key={i} style={{ width: d, height: d }} />)}</div>
-            <p className="small center">The microphone is open only while you hold the keys.</p>
+            {task?.state === "question" && <p className="p-text">{task.note}</p>}
+            <div className={mood === "listening" ? "voice" : "voice quiet"} aria-hidden="true">{VOICE.map((d, i) => <span key={i} style={mood === "listening" ? { width: d, height: d } : undefined} />)}</div>
+            <p className="small center">{mood === "listening" ? "The microphone is open only while you hold the keys." : "The microphone is closed. This happens on this PC."}</p>
           </>
         ) : task ? (
           <>
+            {said && <p className="p-text" role="status">{said.problem}</p>}
             <h1 className="p-ask">{task.request}</h1>
             {beginning && <p className="small">Heard on this PC. The recording is not kept or sent.</p>}
             {ended(task) && <Result t={task} />}
@@ -259,7 +262,7 @@ export function Panel({ state, task, read, mood, keys, onHide, take }: { state: 
           </>
         ) : (
           <>
-            <p className="p-text">Say or type what you want done in your apps. Each step shows here, and EsyPilot asks before it sends, deletes or replaces something.</p>
+            {said ? <p className="p-text" role="status">{said.problem}</p> : <p className="p-text">Say or type what you want done in your apps. Each step shows here, and EsyPilot asks before it sends, deletes or replaces something.</p>}
             {state.voice && <p className="small">Hold <span className="keys">{state.settings.shortcut.split("+").map((k) => <kbd key={k}>{k}</kbd>)}</span> to talk</p>}
           </>
         )}
@@ -268,7 +271,7 @@ export function Panel({ state, task, read, mood, keys, onHide, take }: { state: 
         : card ? <Dock key={card} t={task!} take={take} />
         : beginning ? <div className="p-foot"><button className="btn" onClick={() => { setAgain(true); taskStop(); }}>Stop and change the words</button></div>
         : live ? <div className="p-foot small">You can also press <kbd>Esc</kbd> twice to stop.</div>
-        : <Type key={field} label={task && !back ? "Type another task" : "Type a task"} start={back ? task!.request : ""} send={send} take={take}
+        : <Type key={field} label={task && !back ? "Type another task" : "Type a task"} start={said?.text || (back ? task!.request : "")} send={send} take={take}
             off={state.tasks === "key" ? "EsyPilot needs a Gemini key before it can do tasks." : state.tasks === "test" ? "Finish the AI setup before you send a task." : undefined} />}
     </section>
   );

@@ -1,0 +1,4 @@
+{
+"Find the latest report": {"turns": [{"calls": [["ask_person", {"question": "Which report do you mean? There are two."}]]}, {"calls": [["finish", {"summary": "Found it."}]]}]},
+"Read my notes": {"turns": [{"calls": [["do", {"what": "Look at Notes", "place": "Notes", "ask": {"title": "Let EsyPilot use Notes?", "why": "Text in its window will be sent to Google.", "path": "notes.exe", "yes": "For this task", "no": "Don’t allow", "permission": true, "kept": "Use Notes"}}]]}]}
+}

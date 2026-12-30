@@ -46,6 +46,11 @@ pub fn task_view() -> Option<Value> {
 /// Async: reading the key and preparing the connection must not hold up the windows.
 #[tauri::command]
 pub async fn task_start(app: AppHandle, request: String, heard: bool) -> Result<(), String> {
+    begin(&app, &request, heard)
+}
+
+/// Starts a task from words that were typed or, if `heard`, spoken.
+pub fn begin(app: &AppHandle, request: &str, heard: bool) -> Result<(), String> {
     let request = request.trim();
     if request.is_empty() || request.chars().count() > LONGEST {
         return Err(format!("A request can have 1 to {LONGEST} characters."));
@@ -54,7 +59,7 @@ pub async fn task_start(app: AppHandle, request: String, heard: bool) -> Result<
     if scripted() {
         return agent::show::start(db, request, heard).map(|_| ()).ok_or_else(|| "A task is still running, or this scripted task does not exist.".into());
     }
-    let brain = Quick::new(request, Box::new(provider::mind(&app, request)?));
+    let brain = Quick::new(request, Box::new(provider::mind(app, request)?));
     let desk = Desk::new(db.clone(), provider::id(), provider::COMPANY);
     agent::start(db, request, heard, Box::new(brain), Box::new(desk), agent::LIMITS).map(|_| ()).ok_or_else(|| "A task is still running, or EsyPilot could not save this one.".into())
 }

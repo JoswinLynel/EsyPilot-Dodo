@@ -1,6 +1,6 @@
 # Speech and voice
 
-Status: proposed in Milestone 0. Numbers are EsyType's measurements on the same PC (`EsyType/docs/testing/2026-11-17-stt-dev-pc.md`), not new tests.
+Status: proposed in Milestone 0. Numbers are EsyType's measurements on the same PC (`EsyType/docs/testing/2026-11-17-stt-dev-pc.md`), not new tests. Voice in was built in Milestone 4, step 8; its own measurements are in the [plan](../milestones/m4-plan.md#10-the-screens) and the choices in D-061. Not built: the choice of model and microphone, the prompt with names, and spoken replies.
 
 ## 1. Pipeline
 

@@ -1,0 +1,226 @@
+//! Tests of voice in. `--hear <full|room in frames> <clips...>` turns sound clips into text, one line of JSON each, in
+//! the form EsyType's bench/accuracy/score.py reads. `--voice-test <out.json> <clips folder> --show-tasks <file>` presses
+//! the real shortcut in the running app, with clips in place of the microphone and scripted tasks, and then opens the
+//! real microphone and asks Windows whether it was open. What the microphone hears is not kept or reported.
+use super::*;
+use crate::selftest::{bring_main_forward, keys, sleep, Check};
+use crate::set_state;
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LWIN, VK_MENU, VK_SPACE};
+
+/// Memory now and at its highest, in MB.
+fn memory() -> (usize, usize) {
+    let mut m = PROCESS_MEMORY_COUNTERS::default();
+    let _ = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut m, std::mem::size_of_val(&m) as u32) };
+    (m.WorkingSetSize >> 20, m.PeakWorkingSetSize >> 20)
+}
+
+pub fn hear(args: &[String]) -> i32 {
+    let Some((how, clips)) = args.split_first() else { return 2 };
+    let room = how.parse().ok();
+    if room.is_none() && how != "full" {
+        return 2;
+    }
+    let at = Instant::now();
+    let mut model = match missing().map(String::from).map_or_else(Model::load, Err) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let load = at.elapsed().as_secs_f32();
+    for clip in clips {
+        let at = Instant::now();
+        let heard = samples(Path::new(clip)).map_err(|e| e.to_string()).and_then(|pcm| model.hear_with(&pcm, room));
+        let took = at.elapsed().as_secs_f32();
+        match heard {
+            Ok(h) => println!("{}", json!({"clip": clip, "text": h.text, "again": h.again, "transcribe_s": took})),
+            Err(e) => println!("{}", json!({"clip": clip, "error": e})),
+        }
+    }
+    println!("{}", json!({"summary": true, "load_s": load, "peak_ws_mb": memory().1}));
+    0
+}
+
+/// How many live recordings Windows lists for this program on the default microphone.
+fn recordings() -> windows::core::Result<usize> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let sessions = all.GetDefaultAudioEndpoint(eCapture, eConsole)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?.GetSessionEnumerator()?;
+        let mut n = 0;
+        for i in 0..sessions.GetCount()? {
+            let s: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
+            n += (s.GetProcessId().is_ok_and(|p| p == std::process::id()) && s.GetState()? == AudioSessionStateActive) as usize;
+        }
+        Ok(n)
+    }
+}
+
+pub fn run(app: AppHandle, args: Vec<String>) {
+    std::thread::spawn(move || {
+        let (Some(out), Some(clips)) = (args.first().map(PathBuf::from), args.get(1).map(PathBuf::from)) else { std::process::exit(2) };
+        sleep(3000);
+        let mut checks = vec![];
+        checks_of(&app, &clips, &mut checks);
+        checks.push(microphone(&app));
+        let failed = checks.iter().filter(|c| c.pass != Some(true)).count();
+        let _ = std::fs::write(&out, serde_json::to_string_pretty(&checks).unwrap_or_default());
+        std::process::exit(if failed == 0 { 0 } else { 1 });
+    });
+}
+
+const COMBO: [VIRTUAL_KEY; 3] = [VK_LWIN, VK_MENU, VK_SPACE];
+
+fn down(app: &AppHandle) -> bool {
+    bring_main_forward(app) && keys(&COMBO.map(|k| (k, true)), 15).is_ok()
+}
+
+/// Whatever is in front, the keys come up again.
+fn up() {
+    let up: Vec<_> = COMBO.iter().rev().map(|&k| (k, false)).collect();
+    if keys(&up, 5).is_err() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        for (vk, _) in up {
+            let i = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } };
+            unsafe { SendInput(&[i], std::mem::size_of::<INPUT>() as i32) };
+        }
+    }
+}
+
+fn state(app: &AppHandle) -> &'static str {
+    *app.state::<Shared>().state.lock().unwrap()
+}
+
+fn until(ms: u64, mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end {
+        if done() {
+            return true;
+        }
+        sleep(10);
+    }
+    false
+}
+
+/// Holds the shortcut, "says" the clip and lets go. Gives the states seen and how long the text took.
+fn say(app: &AppHandle, clip: PathBuf) -> (Vec<&'static str>, u128) {
+    *CLIP.lock().unwrap() = Some(clip);
+    let mut seen = vec![];
+    if !down(app) {
+        return (vec!["the keys could not be pressed"], 0);
+    }
+    until(1000, || state(app) == "listening");
+    sleep(500);
+    seen.push(state(app));
+    up();
+    let at = Instant::now();
+    until(1000, || state(app) != "listening");
+    seen.push(state(app));
+    until(15000, || state(app) == "idle");
+    seen.push(state(app));
+    (seen, at.elapsed().as_millis())
+}
+
+fn checks_of(app: &AppHandle, clips: &Path, checks: &mut Vec<Check>) {
+    let mut add = |name, pass: bool, detail: String| checks.push(Check { name, pass: Some(pass), detail });
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let t = told.clone();
+    use tauri::Listener;
+    app.get_webview_window("dodo").expect("Dodo’s window").listen("voice://said", move |e| t.lock().unwrap().push(e.payload().into()));
+    let last = || std::mem::take(&mut *told.lock().unwrap()).join(" ");
+    let view = || agent::shown().map(|c| c.view());
+    let clip = |n: &str| clips.join(format!("{n}.f32"));
+    let all = ["listening", "hearing", "idle"];
+
+    let (seen, ms) = say(app, clip("question"));
+    let asked = until(3000, || view().is_some_and(|v| v.state == State::Question));
+    let v = view();
+    add("a spoken request starts the task", seen == all && asked && v.as_ref().is_some_and(|v| v.heard), format!("{seen:?}, text after {ms} ms, request {:?}", v.map(|v| v.request)));
+    let (seen, _) = say(app, clip("answer"));
+    let done = until(3000, || view().is_some_and(|v| v.state == State::Done));
+    add("a question is answered by voice", seen == all && done, format!("{seen:?}, {:?}, told {}", view().map(|v| v.state), last()));
+
+    say(app, clip("card"));
+    let asked = until(3000, || view().is_some_and(|v| v.state == State::Approval));
+    say(app, clip("yes"));
+    sleep(500);
+    let said = last();
+    add("a card is not approved by voice", asked && view().is_some_and(|v| v.state == State::Approval) && said.contains("Use the buttons"), format!("{:?}, told {said}", view().map(|v| v.state)));
+    say(app, clip("stop"));
+    let stopped = until(3000, || view().is_some_and(|v| v.state == State::Cancelled));
+    add("a spoken stop stops the task", stopped, format!("{:?}, told {}", view().map(|v| v.state), last()));
+
+    say(app, clip("stop"));
+    let said = last();
+    add("stop with nothing running starts no task", said.contains("nothing to stop") && !agent::running(), said);
+    let before = view().map(|v| v.request);
+    say(app, "none".into());
+    let said = last();
+    add("silence starts no task", said.contains("heard no words") && !agent::running() && view().map(|v| v.request) == before, said);
+
+    // Esc twice while the keys are held, as `on_esc_twice` does it, and while the recording becomes text.
+    *CLIP.lock().unwrap() = Some(clip("question"));
+    let pressed = down(app) && until(1000, || state(app) == "listening");
+    cancel();
+    let shut = until(500, || !OPEN.load(SeqCst));
+    up();
+    sleep(1500);
+    add("cancelled while speaking, nothing is used", pressed && shut && !agent::running() && last().is_empty() && state(app) == "idle", format!("pressed {pressed}, closed {shut}, state {}", state(app)));
+    let pressed = down(app) && until(1000, || state(app) == "listening");
+    sleep(400);
+    up();
+    let hearing = until(500, || state(app) == "hearing");
+    cancel();
+    until(15000, || state(app) == "idle");
+    sleep(300);
+    add("cancelled before it is text, nothing is used", pressed && hearing && !agent::running() && last().is_empty(), format!("pressed {pressed}, hearing {hearing}"));
+
+    let tapped = down(app);
+    up();
+    sleep(1500);
+    add("a tap records nothing", tapped && !agent::running() && last().is_empty() && state(app) == "idle", format!("state {}", state(app)));
+
+    let before = memory();
+    let (_, ms) = say(app, clip("long"));
+    let peak = memory().1;
+    sleep(1000);
+    let after = memory().0;
+    last();
+    add("the memory is given back", after < before.0 + 60, format!("before {} MB, highest so far {peak} MB, a second after {after} MB, {ms} ms", before.0));
+    set_state(app, "idle");
+}
+
+/// The real microphone: open while the keys are held and closed after, by Windows' own list.
+fn microphone(app: &AppHandle) -> Check {
+    *CLIP.lock().unwrap() = None;
+    let in_use = || recordings().ok().map(|n| n > 0);
+    let before = in_use();
+    let at = Instant::now();
+    let pressed = down(app);
+    let live = until(3000, || state(app) == "listening");
+    let opened = at.elapsed().as_millis();
+    sleep(1000);
+    let during = in_use();
+    up();
+    let at = Instant::now();
+    let closed = until(3000, || in_use() == Some(false));
+    let took = at.elapsed().as_millis();
+    until(15000, || state(app) == "idle");
+    // A tap, too.
+    let tapped = down(app);
+    up();
+    sleep(1500);
+    let after = in_use();
+    agent::stop_current(); // whatever was said near the PC
+    Check {
+        name: "the microphone is open only while the keys are held",
+        pass: Some(pressed && live && tapped && before != Some(true) && during == Some(true) && closed && after == Some(false)),
+        detail: format!("Windows says: before {before:?}, held {during:?}, let go {closed} within {took} ms, after a tap {after:?}. Listening shown {opened} ms after the test began to press"),
+    }
+}

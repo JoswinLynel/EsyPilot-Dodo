@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 7 are done. The designs of step 5 were approved on 30 December 2026.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 7 are done, and step 8 is built and waits for the owner's own try. The designs of step 5 were approved on 30 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -231,7 +231,7 @@ Almost 90% of the time is spent waiting for Google. Less text was reused than th
 
 - Hold Win+Alt+Space to talk, tap to type (D-028). The microphone is open only while the keys are held.
 - Whisper Base runs on this PC. In EsyType's tests here it needed 2.3 to 2.6 s for 5 to 10 s of speech, and its peak memory was 345 MB. It loads in about 0.2 s, so it is loaded when you press and freed afterwards, which keeps idle memory where it is.
-- The faster setting (0.3 s for 5 s of speech) repeated sentences in 2 of 18 clips. It is used only if a check for repetition catches every such case in the tests; otherwise it stays off.
+- The faster setting (0.3 s for 5 s of speech) repeated sentences in 2 of 18 clips. It is used only if a check for repetition catches every such case in the tests; otherwise it stays off. **Result: it is on (D-061).**
 - What was heard appears in the panel. "Open", "stop" and similar act at once; a request to Gemini starts straight away and can be stopped.
 - Replies use a Windows voice, one short sentence, and can be turned off.
 - It has no link with EsyType or Wispr Flow, and does not look for them.
@@ -295,6 +295,21 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 - **The owner's decision, the same day:** EsyPilot asks before it opens an app the person did not name (D-060). In the first paid run Gemini had opened Notepad by itself. Built after the paid runs, so it was checked without Gemini.
 - **Spent:** $0.55 in this step, $1.99 of the $5 for the milestone.
 - **Not covered:** changing an Excel sheet through Gemini on the final version (checked without Gemini only), other apps such as Word, and other models.
+
+**Progress, 30 December 2026 (step 8).** Hold Win+Alt+Space, speak, let go: the words appear in the panel and the task starts. Two libraries were added, `whisper-rs` and `cpal`, and two model files copied, all from this PC.
+
+- **What was said does one of three things.** With nothing running it starts a task. With a question on screen it answers it. "Stop" and "pause" alone act on the running task. Anything else said during a task is refused with the reason. A card is never answered by voice (D-047).
+- **The recording** is held in memory, is never written or sent, and is gone once it is text. The log notes how long it was and how many words came out, not the words. The microphone also closes by itself after a minute; what was heard then waits in the field and is not sent.
+- **Speed:** 0.26 to 0.40 s from letting go to the words for short requests, and 1.0 s for 15 s of speech. The plan expected about 2.5 s.
+- **The repetition check** was tried on 280 clips: 60 spoken requests and 220 of EsyType's clips. With too little room after the speech (64 frames), 15 clips repeated a sentence. The first version of the check missed one ("open paint. open paint."); after a fix it caught all 15. With the room EsyPilot uses (256 frames) none repeated.
+- **Accuracy, full window against the short one in use:** requests 8.0% and 6.9% word errors, EsyType's ordinary sentences 0.8% and 0.6%, LibriSpeech 3.8% and 3.4%, product names 12.1% and 12.7%. Most errors in the requests are spelling ("time sheet", "10" for "ten"). Real ones, among 60: "Pause" heard as "Pass", "PDF and downloads", and "seven and a half" as "7 1.5". Silence and noise gave no words.
+- **The microphone:** `--voice-test` presses the real shortcut and asks Windows which program is recording: not before, yes while the keys are held, no after, and no after a tap. It opened 94 to 153 ms after the press.
+- **Memory:** 35 MB before, at most 228 MB while it works, 36 MB a second after (EsyPilot's own process).
+- **Other checks:** unit tests 91 of 91; voice test 11 of 11; panel test 122 of 122, with four new pictures; self-test 18 of 18; `--task-test` 8 of 8; `provider-check.mjs` 85 of 85. Automation suite with real apps: 84 passed and 4 failed, the same four as in step 7. Idle memory with the main window closed 199 MB, inside the earlier range (181 to 213).
+- **The unslop check** of the new states ("One moment", no words heard, words kept, a question while listening) found nothing to change. They use the approved listening screen and its parts.
+- **Not tested:** a real voice. All speech in the tests came from Windows' own voices and from EsyType's clips; the real microphone was opened, but nobody spoke to it. Also not tested: another microphone, a microphone unplugged while speaking, a noisy room, and speech followed by a task with Gemini.
+- **For later:** the two model files sit in a `models` folder beside the program and are not in git. The installer has to bring them.
+- **Spent:** nothing. No request was sent to Gemini.
 
 ## 11. Order of work
 

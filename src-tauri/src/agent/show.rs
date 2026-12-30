@@ -74,7 +74,7 @@ impl Hands for Pretend {
 /// Starts the scripted task with this request. `None`: the file has none, or a task is running.
 pub fn start(db: Arc<Mutex<Connection>>, request: &str, heard: bool) -> Option<Arc<Control>> {
     let all: Value = serde_json::from_str(&std::fs::read_to_string(FILE.get()?).ok()?).ok()?;
-    let task = all.get(request)?;
+    let task = all.get(request.trim_end_matches('.'))?; // speech ends in a full stop
     let limits = Limits { steps: task["limit"].as_u64().map_or(LIMITS.steps, |n| n as u32), ..LIMITS };
     super::start(db, request, heard, Box::new(Script(task["turns"].as_array()?.clone().into(), 0)), Box::new(Pretend::default()), limits)
 }

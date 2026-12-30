@@ -10,11 +10,13 @@ export type AppState = {
   data_dir: string;
   /** Whether tasks can be sent, or what is missing in Settings: a key, or its test. */
   tasks: "ready" | "key" | "test";
-  /** The microphone works. */
+  /** This PC can turn speech into text. */
   voice: boolean;
 };
 /** What the Rust core tells Dodo about the agent (decision D-022). Later milestones add thinking, acting, waiting, done. */
-export type Mood = "idle" | "listening" | "stopped";
+export type Mood = "idle" | "listening" | "hearing" | "stopped";
+/** Speech that started nothing: why, and the words if there were any (src-tauri/src/speech/mod.rs, `tell`). */
+export type Said = { text: string; problem: string };
 
 /** Why talking to the provider failed (src-tauri/src/gateway/mod.rs, `Kind`). */
 export type Problem = "key" | "account" | "no_credit" | "limit" | "busy" | "network" | "silent" | "model_unavailable" | "too_long" | "cut_short" | "declined" | "rejected" | "unexpected" | "stopped";

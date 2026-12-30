@@ -33,7 +33,7 @@ fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()
 }
 
-fn sleep(ms: u64) {
+pub(crate) fn sleep(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
@@ -51,7 +51,7 @@ fn ours(h: HWND) -> bool {
     pid == std::process::id()
 }
 
-fn bring_main_forward(app: &AppHandle) -> bool {
+pub(crate) fn bring_main_forward(app: &AppHandle) -> bool {
     let Some(main) = hwnd_of(app, "main") else { return false };
     for _ in 0..5 {
         if let Some(w) = app.get_webview_window("main") {
@@ -69,7 +69,7 @@ fn bring_main_forward(app: &AppHandle) -> bool {
 }
 
 /// Sends keys only if EsyPilot's own window is in front, checked before every key.
-fn keys(steps: &[(VIRTUAL_KEY, bool)], gap_ms: u64) -> Result<(), String> {
+pub(crate) fn keys(steps: &[(VIRTUAL_KEY, bool)], gap_ms: u64) -> Result<(), String> {
     for (i, &(vk, down)) in steps.iter().enumerate() {
         let fg = foreground();
         if !ours(fg) {
@@ -518,6 +518,8 @@ pub fn run(app: AppHandle, out: PathBuf) {
             combo = [VK_CONTROL, VK_MENU, VK_F10];
             note = format!("{default} is owned by another app on this PC, so tested with Ctrl+Alt+F10 (registered {registered})");
         }
+        // Silence instead of the microphone: this checks the keys. `--voice-test` checks the microphone.
+        *crate::speech::CLIP.lock().unwrap() = Some("none".into());
         if registered && bring_main_forward(&app) {
             let down: Vec<_> = combo.iter().map(|&k| (k, true)).collect();
             let up: Vec<_> = combo.iter().rev().map(|&k| (k, false)).collect();
@@ -525,7 +527,10 @@ pub fn run(app: AppHandle, out: PathBuf) {
             sleep(600);
             let during = *s.state.lock().unwrap();
             let sent = sent && keys(&up, 20).is_ok();
-            sleep(300);
+            let end = Instant::now() + Duration::from_secs(8); // it looks for speech first
+            while *s.state.lock().unwrap() != "idle" && Instant::now() < end {
+                sleep(50);
+            }
             let after = *s.state.lock().unwrap();
             let tapped = bring_main_forward(&app) && keys(&down, 20).is_ok() && keys(&up, 20).is_ok();
             sleep(900);
