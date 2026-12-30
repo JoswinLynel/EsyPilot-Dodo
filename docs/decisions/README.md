@@ -67,7 +67,13 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-061 | Voice in: `whisper-rs` and `cpal`, a short window with a check for repetition, and the microphone opened at the press | Accepted (owner agreed to the libraries and model files, 30 Dec); the rest reported with step 8 |
 | D-062 | Voice out through Windows' own voices and `waveOut`; every action waits for the agent cursor to arrive | Accepted; reported to the owner with step 9, tried by the owner 30 Dec |
 | D-063 | The graphics chip keeps drawing the windows (settles D-029) | Accepted (owner, with Milestone 4, 30 Dec) |
-| D-064 | Email through Gmail instead of Outlook (settles D-016) | Accepted (owner, 30 Dec); D-065 to D-070 are proposed in the [Milestone 5 plan](../milestones/m5-plan.md) |
+| D-064 | Email through Gmail instead of Outlook (settles D-016) | Accepted (owner, 30 Dec) |
+| D-065 | Gmail: permission for drafts and contacts, none for the inbox | Accepted (owner, with the [Milestone 5 plan](../milestones/m5-plan.md), 30 Dec) |
+| D-066 | The person and EsyPilot choose the recipient, never the model; contacts' addresses are not sent to the provider | Accepted (owner, with the plan, 30 Dec) |
+| D-067 | Google registration: the person's own, in Personal mode, from a test account | Accepted (owner, with the plan, 30 Dec) |
+| D-068 | A click for every email: no "always", no sending by voice | Accepted (owner, with the plan, 30 Dec) |
+| D-069 | Files attached by asking; the attach button moves to Milestone 6.5 (changes D-048) | Accepted (owner, with the plan, 30 Dec) |
+| D-070 | Kept for 30 days: request, times, result, the draft's number; no address, subject or text | Accepted (owner, with the plan, 30 Dec) |
 
 ## D-001 One Rust core process; windows are views
 

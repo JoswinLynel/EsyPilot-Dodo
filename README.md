@@ -15,7 +15,7 @@ An EsyAI product. Separate from EsyType.
 | 2 Windows automation foundation | Approved; some items open (the Outlook spike was dropped, D-064) |
 | 3 Cloud AI foundation | Approved with Gemini only; OpenAI and other items open |
 | 4 The assistant | Approved; memory, three typing checks and other items open |
-| 5 Email with Gmail | Plan waits for the owner's approval |
+| 5 Email with Gmail | Plan approved 30 December 2026; under way |
 | 6 to 9 | Not started |
 
 ## Read this first

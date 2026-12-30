@@ -41,7 +41,7 @@ Exit criteria: "open Excel", "find the latest PDF in Downloads" and a clarificat
 
 ## Milestone 5: email with Gmail
 
-Changed by the owner on 30 December 2026: Gmail instead of Outlook (D-064). [Plan](m5-plan.md), waiting for approval.
+Changed by the owner on 30 December 2026: Gmail instead of Outlook (D-064). [Plan](m5-plan.md), approved the same day.
 
 Build: the Gmail connection, choosing the recipient, draft generation, read-back, approval bound to the draft, send, verification, files attached; the open items of Milestone 4 looked into.
 

@@ -1,6 +1,6 @@
 # Milestone 5 plan: email with Gmail
 
-Status: **waiting for the owner's approval.** Date: 30 December 2026. Nothing in this plan is built. Work will be on the `milestone-5` branch.
+Status: **approved by the owner on 30 December 2026**, with decisions D-065 to D-070 and at most $5 for tests with Gemini. Work is on the `milestone-5` branch.
 
 The owner decided on 30 December 2026 to use Gmail instead of Outlook (D-064). This plan replaces the Outlook part of the [roadmap](roadmap.md#milestone-5-email-with-gmail) and the [Outlook design](../architecture/outlook-acceptance-test.md); the rules of that design (never guess a recipient, approval bound to the draft, never send twice) stay.
 
@@ -176,7 +176,7 @@ The connection code of Milestone 3 (`gateway/http.rs`, `gateway/keys.rs`) is use
 
 **Cost.** Google's price for 3.8 Flash doubles on 1 January 2027, to $1.50 per million tokens sent and $7.50 received. An email task should need about 18,000 sent and 600 received, so about 3 cents (an estimate; the tasks of Milestone 4 used 13,000 on average). One full round of step 6 is about 84 tasks, so about $2.60. The rest of the $5 is for repeats and step 9.
 
-## 10. Decisions to approve with the plan
+## 10. Decisions, accepted with the plan
 
 D-064, Gmail instead of Outlook, is already the owner's decision.
 
