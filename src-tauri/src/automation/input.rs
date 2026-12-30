@@ -7,7 +7,7 @@
 use super::error::ToolError;
 use super::permits::Permits;
 use super::snapshot::{self, Selector};
-use super::tools::{self, ActionEvent, Approval, Done, Kind};
+use super::tools::{self, Approval, Done, Kind};
 use super::{apps, uia, windows as wins};
 use crate::keyhook::{gate, PERSON};
 use std::sync::atomic::Ordering;
@@ -152,6 +152,34 @@ fn prepare(permits: &Permits, sel: &Selector, kind: Kind, focus: bool, approval:
     Ok(rect)
 }
 
+/// Lets the agent cursor arrive, then looks again: an approval covers only what the window holds now, and the control
+/// may have moved. Returns its rectangle. If the person uses the mouse or keyboard meanwhile, as a hand still does just
+/// after a yes, it waits until they have been still for as long as the cursor takes, and gives up after 3 s.
+fn arrive(sel: &Selector, rect: [i32; 4], kind: String, approval: Option<&Approval>) -> Result<[i32; 4], ToolError> {
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        let person = PERSON.load(Ordering::Relaxed);
+        tools::begin(rect, kind.clone())?;
+        if PERSON.load(Ordering::Relaxed) == person {
+            break;
+        }
+        if Instant::now() > end {
+            tools::finished(false, false);
+            return Err(ToolError::PersonActed("you were using the mouse or keyboard, so nothing was sent".into()));
+        }
+    }
+    let (s, approval) = (sel.clone(), approval.copied());
+    uia::call(Duration::from_secs(6), move |u| unsafe {
+        let raw = snapshot::read_tree(u, s.hwnd, snapshot::MAX_DEPTH)?;
+        let (el, _) = snapshot::find_in(&raw, &s)?;
+        if let Some(a) = approval {
+            a.holds(&tools::target_of(&el, s.pid).name, &raw)?;
+        }
+        let r = el.CurrentBoundingRectangle()?;
+        Ok([r.left, r.top, r.right, r.bottom])
+    }).inspect_err(|_| tools::finished(false, false))
+}
+
 /// The top-level window in front. Windows sometimes reports a control inside it while the focus moves.
 pub fn front() -> windows::Win32::Foundation::HWND {
     use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
@@ -159,14 +187,8 @@ pub fn front() -> windows::Win32::Foundation::HWND {
     if fg.0.is_null() { fg } else { unsafe { GetAncestor(fg, GA_ROOT) } }
 }
 
-fn guard(window: windows::Win32::Foundation::HWND, person_before: u64, sent: usize) -> Result<(), ToolError> {
-    if front() != window {
-        return Err(ToolError::ForegroundChanged(format!("another window came to the front; stopped after {sent} characters")));
-    }
-    if PERSON.load(Ordering::Relaxed) != person_before {
-        return Err(ToolError::PersonActed(format!("you pressed a key or clicked; stopped after {sent} characters")));
-    }
-    Ok(())
+fn still_front(window: windows::Win32::Foundation::HWND) -> Result<(), ToolError> {
+    if front() == window { Ok(()) } else { Err(ToolError::ForegroundChanged("another window came to the front, so nothing was sent".into())) }
 }
 
 fn read_back(sel: &Selector) -> String {
@@ -220,9 +242,9 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
     }
     LAST_OTHER_FG.store(0, Ordering::Relaxed);
     // Any input that is not EsyPilot's own stops typing at once, and the hooks' heartbeat is checked throughout.
-    let session = tryq!(open_gate(window, false, false));
+    tryq!(arrive(sel, rect, "Type".into(), approval));
+    let session = tryq!(open_gate(window, false, false).inspect_err(|_| tools::finished(false, false)));
     let seen_before = gate::seen();
-    tools::emit(ActionEvent::Started { rect, kind: "Type".into() });
     let units: Vec<u16> = text.encode_utf16().filter(|&u| u != 0x0D).map(|u| if u == 0x0A { 0x0D } else { u }).collect();
     let before = read_back(sel);
     let mut typed = 0usize;
@@ -248,14 +270,14 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
         if let Err(e) = send_char(field, u) {
             let c = gate::Counts { passed: typed as u64, held: 0, elsewhere: 0 };
             drop(session);
-            tools::emit(ActionEvent::Finished { ok: false, verified: false });
+            tools::finished(false, false);
             return (Err(e), c);
         }
         typed += 1;
         session.typed(typed as u64);
         if typed == 8 && units.len() > 8 && read_back(sel) == before {
             drop(session);
-            tools::emit(ActionEvent::Finished { ok: false, verified: false });
+            tools::finished(false, false);
             return (Err(ToolError::Failed("this app does not take characters sent to its field directly, so EsyPilot stopped; it does not fall back to the shared keyboard queue".into())),
                 gate::Counts { passed: typed as u64, held: 0, elsewhere: 0 });
         }
@@ -279,7 +301,7 @@ pub fn type_text_with(permits: &Permits, sel: &Selector, text: &str, observe: bo
     let observed = read_back(sel);
     let want = text.replace("\r\n", "\n").replace('\n', "\r\n");
     let verified = r.is_ok() && (observed.contains(&want) || observed.contains(text));
-    tools::emit(ActionEvent::Finished { ok: r.is_ok(), verified });
+    tools::finished(r.is_ok(), verified);
     (r.map(|_| Done { verified, observed, method: "characters to the field", found_by: snapshot::FoundBy::RuntimeId, risk: tools::Risk::Reversible }), counts)
 }
 
@@ -329,8 +351,10 @@ fn is_password_edit(h: windows::Win32::Foundation::HWND) -> bool {
 fn through_queue_observed(sel: &Selector, text: &str, rect: [i32; 4], pace: Duration) -> (Result<Done, ToolError>, gate::Counts) {
     let window = wins::hwnd(sel.hwnd);
     let none = gate::Counts { passed: 0, held: 0, elsewhere: 0 };
+    if let Err(e) = tools::begin(rect, "Type (diagnostic)".into()) {
+        return (Err(e), none);
+    }
     let session = match open_gate(window, true, true) { Ok(s) => s, Err(e) => return (Err(e), none) };
-    tools::emit(ActionEvent::Started { rect, kind: "Type (diagnostic)".into() });
     let units: Vec<u16> = text.encode_utf16().collect();
     let mut presses = 0u64;
     let mut r = Ok(());
@@ -350,7 +374,7 @@ fn through_queue_observed(sel: &Selector, text: &str, rect: [i32; 4], pace: Dura
     }
     let c = session.counts();
     drop(session);
-    tools::emit(ActionEvent::Finished { ok: false, verified: false });
+    tools::finished(false, false);
     (r.map(|_| Done { verified: false, observed: read_back(sel), method: "shared keyboard queue (diagnostic)", found_by: snapshot::FoundBy::RuntimeId, risk: tools::Risk::Reversible }), c)
 }
 
@@ -359,15 +383,14 @@ pub fn press_keys(permits: &Permits, sel: &Selector, chord: &str, approval: Opti
     let keys: Vec<VIRTUAL_KEY> = chord.split('+').map(|k| vk(k).ok_or_else(|| ToolError::Failed(format!("unknown key \"{k}\"")))).collect::<Result<_, _>>()?;
     let rect = prepare(permits, sel, Kind::Keys(chord.into()), true, approval)?;
     let window = wins::hwnd(sel.hwnd);
-    guard(window, PERSON.load(Ordering::Relaxed), 0)?;
-    tools::emit(ActionEvent::Started { rect, kind: format!("Keys {chord}") });
-    let session = open_gate(window, true, false)?;
+    arrive(sel, rect, format!("Keys {chord}"), approval)?;
+    let session = still_front(window).and_then(|_| open_gate(window, true, false)).inspect_err(|_| tools::finished(false, false))?;
     let mut events: Vec<INPUT> = keys.iter().map(|&k| key(k, 0, KEYBD_EVENT_FLAGS(0))).collect();
     events.extend(keys.iter().rev().map(|&k| key(k, 0, KEYEVENTF_KEYUP)));
     let r = send(&events).and_then(|_| if session.settle(keys.len() as u64, SETTLE) { Ok(()) } else { Err(ToolError::Failed("the keyboard guard did not answer".into())) });
     let r = r.and_then(|_| stopped(session.stopped(), session.counts(), keys.len()).map_or(Ok(()), Err));
     drop(session);
-    tools::emit(ActionEvent::Finished { ok: r.is_ok(), verified: false });
+    tools::finished(r.is_ok(), false);
     r?;
     Ok(Done { verified: false, observed: format!("{chord} sent"), method: "keyboard", found_by: snapshot::FoundBy::RuntimeId, risk: tools::Risk::Reversible })
 }
@@ -380,15 +403,15 @@ pub fn click(permits: &Permits, sel: &Selector, approval: Option<&Approval>) -> 
     }
     let r = prepare(permits, sel, Kind::Click, false, approval)?;
     let window = wins::hwnd(sel.hwnd);
-    guard(window, PERSON.load(Ordering::Relaxed), 0)?;
+    let r = arrive(sel, r, "Click".into(), approval)?;
+    still_front(window).inspect_err(|_| tools::finished(false, false))?;
     let (x, y) = ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
     let mut was = POINT::default();
     unsafe { GetCursorPos(&mut was) }.map_err(|e| ToolError::Failed(format!("pointer position unknown: {e}")))?;
-    tools::emit(ActionEvent::Started { rect: r, kind: "Click".into() });
     // The window at the point must be the target's (a window on top of it would get the click).
     let at = unsafe { windows::Win32::UI::WindowsAndMessaging::GetAncestor(windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(POINT { x, y }), windows::Win32::UI::WindowsAndMessaging::GA_ROOT) };
     if at != window {
-        tools::emit(ActionEvent::Finished { ok: false, verified: false });
+        tools::finished(false, false);
         return Err(ToolError::ForegroundChanged("another window covers that point, so EsyPilot did not click".into()));
     }
     let session = open_gate(window, false, false)?;
@@ -402,7 +425,7 @@ pub fn click(permits: &Permits, sel: &Selector, approval: Option<&Approval>) -> 
     let _ = unsafe { SetCursorPos(was.x, was.y) };
     let mut now = POINT::default();
     let _ = unsafe { GetCursorPos(&mut now) };
-    tools::emit(ActionEvent::Finished { ok: res.is_ok(), verified: false });
+    tools::finished(res.is_ok(), false);
     res?;
     Ok((Done { verified: false, observed: format!("clicked at {x},{y}"), method: "mouse", found_by: snapshot::FoundBy::RuntimeId, risk: tools::Risk::Reversible }, now.x == was.x && now.y == was.y))
 }

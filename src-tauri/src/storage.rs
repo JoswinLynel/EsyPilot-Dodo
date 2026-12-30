@@ -43,11 +43,13 @@ pub struct Settings {
     pub shortcut: String,
     /// Dodo's colour (decision D-026): mint, sky, peach or stone. Only Dodo's drawing reads it.
     pub tone: String,
+    /// One short sentence, spoken, when a task ends or needs the person.
+    pub speak: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { dodo: true, cursor: true, shortcut: "Win+Alt+Space".into(), tone: "mint".into() }
+        Settings { dodo: true, cursor: true, shortcut: "Win+Alt+Space".into(), tone: "mint".into(), speak: true }
     }
 }
 
@@ -167,7 +169,7 @@ mod tests {
     #[test]
     fn saved_settings_come_back() {
         let c = mem();
-        let s = Settings { dodo: false, cursor: true, shortcut: "Ctrl+Alt+K".into(), tone: "sky".into() };
+        let s = Settings { dodo: false, cursor: true, shortcut: "Ctrl+Alt+K".into(), tone: "sky".into(), speak: false };
         save_settings(&c, &s).unwrap();
         save_settings(&c, &s).unwrap(); // the second save updates, not duplicates
         assert_eq!(load_settings(&c), (s, vec![]));
@@ -176,13 +178,13 @@ mod tests {
     #[test]
     fn one_bad_value_resets_only_that_setting() {
         let c = mem();
-        save_settings(&c, &Settings { dodo: false, cursor: false, shortcut: "Ctrl+Alt+K".into(), tone: "peach".into() }).unwrap();
+        save_settings(&c, &Settings { dodo: false, cursor: false, shortcut: "Ctrl+Alt+K".into(), tone: "peach".into(), speak: true }).unwrap();
         c.execute("DELETE FROM settings WHERE key = 'tone'", []).unwrap(); // saved by a version before colours: default, not a reset
         c.execute("UPDATE settings SET value = '\"yes\"' WHERE key = 'dodo'", []).unwrap(); // wrong type
         c.execute("UPDATE settings SET value = '{not json' WHERE key = 'cursor'", []).unwrap();
         c.execute("INSERT INTO settings VALUES ('from_a_newer_version', '1')", []).unwrap();
         let (s, reset) = load_settings(&c);
-        assert_eq!(s, Settings { dodo: true, cursor: true, shortcut: "Ctrl+Alt+K".into(), tone: "mint".into() });
+        assert_eq!(s, Settings { dodo: true, cursor: true, shortcut: "Ctrl+Alt+K".into(), tone: "mint".into(), speak: true });
         let mut reset = reset;
         reset.sort();
         assert_eq!(reset, vec!["cursor".to_string(), "dodo".to_string()]);

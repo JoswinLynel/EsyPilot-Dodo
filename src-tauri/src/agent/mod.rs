@@ -10,7 +10,7 @@ pub mod show;
 pub mod standin;
 pub mod tools;
 pub mod trial;
-pub use live::{behind as behind_test, run as tools_test};
+pub use live::{behind as behind_test, on_the_way as on_the_way_test, run as tools_test};
 #[cfg(test)]
 mod tests;
 
@@ -311,7 +311,7 @@ impl Control {
         true
     }
 
-    fn stopped(&self) -> bool {
+    pub fn stopped(&self) -> bool {
         self.signals.lock().unwrap().stop
     }
 }
@@ -344,6 +344,11 @@ pub fn running() -> bool {
 pub fn dismiss() {
     SHOWN.lock().unwrap().take_if(|c| c.view().state.ended());
     changed();
+}
+
+/// The person has stopped the running task, and it has not ended yet.
+pub fn stopping() -> bool {
+    CURRENT.lock().unwrap().as_ref().is_some_and(|c| c.stopped())
 }
 
 /// Stops the running task. False if there is none.

@@ -267,11 +267,7 @@ pub fn run(app: AppHandle, out: PathBuf) {
             let _ = permits::grant_folder(&db, &scratch, false, "");
             permits::Permits::load(&db, "")
         };
-        if let Some(c) = app.state::<crate::Shared>().cursor.clone() {
-            tools::set_sink(move |e| if let tools::ActionEvent::Started { rect, .. } = e {
-                c.point_at(::windows::Win32::Foundation::RECT { left: rect[0], top: rect[1], right: rect[2], bottom: rect[3] });
-            });
-        }
+        *crate::ARRIVALS.lock().unwrap() = Some(Vec::new());
         match Fixture::start(&scratch) {
             Ok(fx) => {
                 let h = fx.hwnd.0 as isize;
@@ -655,6 +651,28 @@ pub fn run(app: AppHandle, out: PathBuf) {
                         let after = tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default();
                         add!("mouse_click_and_pointer_returns", Some(c.as_ref().is_ok_and(|(_, back)| *back) && after != before && after.starts_with("Applied")),
                             format!("{c:?}; status {before:?} then {after:?}"));
+                        // A hand that is still moving, as it is just after a yes: EsyPilot waits for it, but not for ever.
+                        let hand = |ms: u64| {
+                            a.command("status Waiting");
+                            std::thread::sleep(std::time::Duration::from_millis(400));
+                            let moving = std::thread::spawn(move || {
+                                let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+                                while std::time::Instant::now() < end {
+                                    crate::keyhook::gate::send_mouse(0);
+                                    std::thread::sleep(std::time::Duration::from_millis(20));
+                                }
+                                std::time::Instant::now()
+                            });
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            let r = input::click(&lent, &sel(&sa, "apply"), None);
+                            let done = std::time::Instant::now();
+                            let still = moving.join().map(|t| done.saturating_duration_since(t).as_millis()).unwrap_or(0);
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                            (r, still, tools::act(&permits, &sel(&sa, "status"), tools::Action::Read, None).map(|d| d.observed).unwrap_or_default())
+                        };
+                        let (soon, never) = (hand(1500), hand(5000));
+                        add!("mouse_click_waits_for_a_still_hand", Some(soon.0.is_ok() && soon.1 > 0 && soon.2.starts_with("Applied") && matches!(never.0, Err(ToolError::PersonActed(_))) && never.2 == "Waiting"),
+                            format!("moving for 1.5 s: {:?}, clicked and back {} ms after it stopped, status {:?}; moving for 5 s: {:?}, status {:?}", soon.0, soon.1, soon.2, never.0, never.2));
                         let enter_click = input::click(&lent, &sel(&sa, "risk_delete"), None);
                         add!("mouse_refuses_consequential", Some(matches!(enter_click, Err(ToolError::Denied(_)))), format!("{enter_click:?}"));
                     }
@@ -751,6 +769,19 @@ pub fn run(app: AppHandle, out: PathBuf) {
 
         let db = app.state::<crate::Shared>().db.clone();
         checks.extend(crate::agent::tools_test(&db, &scratch)); // Milestone 4, step 3
+        // Milestone 4, step 9: the agent cursor was at every control before anything was done to it.
+        let went = crate::ARRIVALS.lock().unwrap().take().unwrap_or_default();
+        let missed: Vec<_> = went.iter().filter(|w| !w.1).collect();
+        let kinds: std::collections::BTreeSet<_> = went.iter().map(|w| w.0.split(['(', ' ']).next().unwrap_or_default()).collect();
+        checks.push(Check { name: "cursor_arrives_before_each_action", pass: Some(went.len() > 20 && missed.is_empty()),
+            detail: format!("{} actions of {kinds:?}; not there: {missed:?}; longest wait {} ms", went.len(), went.iter().map(|w| w.2).max().unwrap_or(0)) });
+        match (app.state::<crate::Shared>().cursor.clone(), Fixture::start(&scratch)) {
+            (Some(c), Ok(fx)) => {
+                checks.extend(crate::agent::on_the_way_test(&db, &fx, &c));
+                fx.close();
+            }
+            (c, fx) => checks.push(Check { name: "agent_stopped_before_the_cursor_arrives", pass: Some(false), detail: format!("cursor {}, window {:?}", c.is_some(), fx.err()) }),
+        }
         diagnostic_witnesses(&scratch, &mut checks);
         data_isolation(&scratch, &mut checks);
         // Milestone 4, step 1 (D-050): after a key press in another program's window Windows refuses to bring a window

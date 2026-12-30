@@ -49,9 +49,10 @@ Recommendation:
 
 - Windows `SpeechSynthesizer` through WinRT, using OneCore voices. This PC has British English George, Hazel and Susan; default to an en-GB voice to match the British interface. No download.
 - Only short replies are spoken (the summary, a question, an approval prompt); long content is shown, not read out.
-- The text-to-speech interface is a trait (`speak`, `stop`, `voices`), so a neural voice can be added later.
+- Built in Milestone 4, step 9 (`src-tauri/src/speech/say.rs`, D-062). `voice(text)` gives the sound, so a neural voice can take its place later.
 - Speech stops when the shortcut is pressed, when Esc is pressed twice, or when the panel's stop button is used.
-- One output stream is kept open while speaking and paused between sounds; EsyType found that opening the speaker per sound added about 0.7 s on this PC's audio driver, and that a running stream blocks Windows sleep.
+- The speaker is opened for each sentence and closed after it, because a running stream blocks Windows sleep. EsyType measured about 0.7 s for opening it on this PC; here a reply is heard about 0.2 s after it comes up, voice included.
+- Nothing is said while the microphone is open. "Spoken replies" in Settings turns them off.
 
 ## 6. Later
 

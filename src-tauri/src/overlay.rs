@@ -1,7 +1,7 @@
 //! The agent cursor (decisions D-003, D-020): a native window drawn here, not a web page. It is layered, click-through,
 //! topmost, never activated, absent from the taskbar and Alt+Tab, and excluded from screen captures. It shows the owner's
-//! arrow pointing right with its hot spot at the tip, and moves only when told to: later the action engine moves it to
-//! what it actually acts on; in Milestone 1 a preview does. It is never the Windows pointer.
+//! arrow pointing right with its hot spot at the tip, and moves only when told to: to each control EsyPilot is about
+//! to use (`follow_actions` in main.rs), and in Settings' preview. It is never the Windows pointer.
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,6 +30,7 @@ pub const FILL: (u8, u8, u8) = (0x1F, 0x3B, 0x2D);
 
 enum Cmd {
     Move(i32, i32, u64),
+    Result(bool),
     Hide,
     ExcludeFromCapture(bool),
 }
@@ -71,14 +72,32 @@ impl Cursor {
         self.send(Cmd::Move(x, y, id));
     }
 
-    /// Points at a rectangle: the tip goes to the left middle of it, as a person points at a control.
+    /// Points at a rectangle: the tip goes to the left middle of it, as a person points at a control. Not at one that
+    /// has no size or is on no screen.
     pub fn point_at(&self, r: RECT) {
-        let x = r.left + ((r.right - r.left) / 8).min(24);
-        self.move_to(x, (r.top + r.bottom) / 2);
+        let (x, y) = (r.left + ((r.right - r.left) / 8).min(24), (r.top + r.bottom) / 2);
+        if r.right > r.left && r.bottom > r.top && !unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_invalid() {
+            self.move_to(x, y);
+        }
+    }
+
+    /// A small push forward for an action that was done, a shake for one that was not.
+    pub fn show_result(&self, ok: bool) {
+        self.send(Cmd::Result(ok));
     }
 
     pub fn hide(&self) {
         self.send(Cmd::Hide);
+    }
+
+    /// Where the tip is on the screen now, for the tests. None while it is hidden.
+    pub fn tip(&self) -> Option<(i32, i32)> {
+        let h = HWND(self.hwnd as *mut _);
+        let mut r = RECT::default();
+        unsafe { IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() }.then(|| {
+            let hot = layout((r.right - r.left) as f64 / layout(1.0).0 as f64).4;
+            (r.left + hot.0.round() as i32, r.top + hot.1.round() as i32)
+        })
     }
 
     /// For the capture check only: shows whether the check can see the cursor at all.
@@ -241,6 +260,13 @@ pub fn paint(px: &mut [u8], w: i32, h: i32, size: f64, pad: f64, scale: f64) {
     }
 }
 
+/// "Animation effects" in Windows' settings.
+fn animated() -> bool {
+    let mut on = windows::core::BOOL(1);
+    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), Default::default()) };
+    on.as_bool()
+}
+
 struct Glide {
     from: (f64, f64),
     to: (f64, f64),
@@ -256,6 +282,8 @@ struct State {
     pos: (f64, f64),
     visible: bool,
     glide: Option<Glide>,
+    /// The result being shown, and since when.
+    result: Option<(bool, Instant)>,
 }
 
 impl State {
@@ -295,16 +323,23 @@ impl State {
                 }
                 let dist = (to.0 - self.pos.0).hypot(to.1 - self.pos.1) / scale;
                 frames.lock().unwrap().clear();
+                self.result = None;
                 self.glide = Some(Glide {
                     from: self.pos,
                     to,
                     start: Instant::now(),
-                    duration: (180.0 + dist * 0.25).clamp(180.0, 400.0),
+                    duration: if animated() { (180.0 + dist * 0.25).clamp(180.0, 400.0) } else { 1.0 },
                     id,
                     last: Instant::now(),
                 });
             }
+            Cmd::Result(ok) => {
+                if self.visible && self.glide.is_none() && animated() {
+                    self.result = Some((ok, Instant::now()));
+                }
+            }
             Cmd::Hide => {
+                self.result = None;
                 unsafe {
                     let _ = ShowWindow(self.hwnd, SW_HIDE);
                 }
@@ -320,6 +355,19 @@ impl State {
     }
 
     fn frame(&mut self, done: &AtomicU64, frames: &Mutex<Vec<f64>>) {
+        if let Some((ok, since)) = self.result {
+            let t = (since.elapsed().as_secs_f64() / if ok { 0.2 } else { 0.36 }).min(1.0);
+            let turn = std::f64::consts::PI * t;
+            let by = if ok { turn.sin() } else { (6.0 * turn).sin() * (1.0 - t) } * 6.0 * self.sprite.as_ref().map_or(1.0, |s| s.scale);
+            let at = self.pos;
+            self.present((at.0 + by, at.1));
+            self.pos = at;
+            if t >= 1.0 {
+                self.present(at);
+                self.result = None;
+            }
+            return;
+        }
         let Some(g) = &mut self.glide else { return };
         let now = Instant::now();
         frames.lock().unwrap().push(now.duration_since(g.last).as_secs_f64() * 1000.0);
@@ -361,13 +409,13 @@ unsafe fn run(rx: mpsc::Receiver<Cmd>, ready: mpsc::Sender<Option<(u32, isize)>>
         warn!("cursor: could not exclude the cursor from screen captures");
     }
     let _ = ready.send(Some((GetCurrentThreadId(), hwnd.0 as isize)));
-    let mut st = State { hwnd, sprite: None, pos: (0.0, 0.0), visible: false, glide: None };
+    let mut st = State { hwnd, sprite: None, pos: (0.0, 0.0), visible: false, glide: None, result: None };
     let mut msg = MSG::default();
     loop {
         while let Ok(c) = rx.try_recv() {
             st.command(c, &done, &frames);
         }
-        if st.glide.is_some() {
+        if st.glide.is_some() || st.result.is_some() {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
                     return;

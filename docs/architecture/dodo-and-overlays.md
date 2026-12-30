@@ -44,6 +44,8 @@ Two layers, and the agent always wins:
 1. **Assistant state** (from Rust): idle, listening, thinking, planning, working, speaking, waiting for approval, paused, error, done. Each has an enter animation, a loop or hold, and an exit back to neutral.
 2. **Idle scheduler**, active only in the idle state after a quiet period: picks the next activity by weight and the person's frequency setting (sleeping, football, drinking water, sitting and looking around, playing with its cat, stretching, relaxing), plays it once through, returns to neutral.
 
+Built so far (Milestone 4, step 9): faces for at rest, listening, thinking, working, waiting for the person, speaking, done, not finished and stopped, drawn in code on the placeholder character; the panel and the capsule show the same ones. The activities of the idle scheduler wait for D-011.
+
 Every animation starts and ends on the neutral pose, so any state can interrupt any idle activity at the next frame without a visual jump. Reduced motion (Windows "Animation effects" off) replaces loops with still poses; the state is still shown by the pose and by text in the panel and capsule. Screen readers get the state as a live text update.
 
 ## 5. Character packs
@@ -82,8 +84,8 @@ Proposed for the first release: size, position, visibility, idle frequency, soun
 ## 7. The secondary cursor
 
 - A native window created by Rust: layered, click-through, topmost, never activated, not in the taskbar or Alt+Tab, excluded from capture. Drawn with `UpdateLayeredWindow` from a few pre-rendered frames of the owner's arrow (pointing right, hot spot at the tip). Moved with `SetWindowPos`. No WebView, so it costs almost nothing and cannot be slowed by the panel.
-- **Driven only by the engine.** `ActionStarted { rect }` moves it to the target (180 to 400 ms ease along a slight curve, with a short trail that fades); `ActionFinished` shows a pulse at the tip only if the action returned success, a single shake on failure, amber and still while waiting for approval, a check when the task is done. It hides after a short idle time.
-- When the mouse fallback is used, the cursor follows the real pointer's position for that action instead of animating independently, so it never shows something different from what happened.
+- **Driven only by the engine.** `ActionEvent::Started { rect }` moves it to the target (180 to 400 ms ease along a slight curve) and the action waits until it is there (D-062). `Finished` gives a small push forward if the action succeeded and a short shake if not. It leaves when the task ends, is paused or stopped, or asks a question. With Windows' animation effects off it jumps and does not push or shake.
+- With the mouse fallback it points at the control that is clicked; the click itself is the real pointer's, in the middle of the control. Following the real pointer was planned and is not built.
 - **Coordinates:** the process is per-monitor DPI aware; UI Automation rectangles are physical pixels and the cursor window is positioned in physical pixels. Mixed-DPI multi-monitor setups are part of the Milestone 1 tests.
 - Turned off on its own in Settings; the step log still shows every action.
 

@@ -38,9 +38,11 @@ impl Approval {
     }
 
     pub fn holds(&self, label: &str, raw: &[snapshot::Raw]) -> Result<(), ToolError> {
-        if stamp(label, &filled(raw)) == self.stamp { Ok(()) } else { Err(ToolError::Denied("the window changed after you approved this, so nothing was done".into())) }
+        if stamp(label, &filled(raw)) == self.stamp { Ok(()) } else { Err(ToolError::Denied(CHANGED.into())) }
     }
 }
+
+const CHANGED: &str = "the window changed after you approved this, so nothing was done";
 
 pub fn stamp(label: &str, filled: &[(String, String)]) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -49,14 +51,17 @@ pub fn stamp(label: &str, filled: &[(String, String)]) -> u64 {
     h.finish()
 }
 
+fn is_typed(r: &snapshot::Raw) -> bool {
+    [UIA_EditControlTypeId.0, UIA_DocumentControlTypeId.0, UIA_ComboBoxControlTypeId.0].contains(&r.control_type)
+}
+
 /// What is filled in, ticked and selected in a window: labels and contents. Never password fields.
 fn filled(raw: &[snapshot::Raw]) -> Vec<(String, String)> {
-    let typed = [UIA_EditControlTypeId.0, UIA_DocumentControlTypeId.0, UIA_ComboBoxControlTypeId.0];
     raw.iter().filter_map(|r| {
         if unsafe { r.el.CachedIsPassword() }.is_ok_and(|b| b.as_bool()) {
             return None;
         }
-        if typed.contains(&r.control_type) {
+        if is_typed(r) {
             return Some((r.name.clone(), unsafe { text_upto(&r.el, 100_000) }));
         }
         snapshot::state(&r.el).filter(|s| *s != "not selected").map(|s| (r.name.clone(), s.to_string()))
@@ -190,15 +195,25 @@ pub enum ActionEvent {
     Finished { ok: bool, verified: bool },
 }
 
-static SINK: OnceLock<Box<dyn Fn(&ActionEvent) + Send + Sync>> = OnceLock::new();
+static SINK: OnceLock<Box<dyn Fn(&ActionEvent) -> bool + Send + Sync>> = OnceLock::new();
 
-pub fn set_sink(f: impl Fn(&ActionEvent) + Send + Sync + 'static) {
+/// `f` may take a moment, for the agent cursor to arrive, and says whether to go on.
+pub fn set_sink(f: impl Fn(&ActionEvent) -> bool + Send + Sync + 'static) {
     let _ = SINK.set(Box::new(f));
 }
 
-pub fn emit(e: ActionEvent) {
+/// Announces an action and lets the cursor arrive first. What must hold when the action is done is checked (again) after
+/// this.
+pub fn begin(rect: [i32; 4], kind: String) -> Result<(), ToolError> {
+    match SINK.get() {
+        Some(f) if !f(&ActionEvent::Started { rect, kind }) => Err(ToolError::PersonActed("you stopped EsyPilot, so nothing was done".into())),
+        _ => Ok(()),
+    }
+}
+
+pub fn finished(ok: bool, verified: bool) {
     if let Some(f) = SINK.get() {
-        f(&e);
+        f(&ActionEvent::Finished { ok, verified });
     }
 }
 
@@ -328,14 +343,13 @@ pub fn act(permits: &Permits, sel: &Selector, action: Action, approval: Option<&
     uia::call(DEADLINE, move |u| {
         let raw = snapshot::read_tree(u, sel_c.hwnd, snapshot::MAX_DEPTH)?;
         let (el, found_by) = snapshot::find_in(&raw, &sel_c)?;
-        if let Some(a) = approval {
-            a.holds(&target_of(&el, sel_c.pid).name, &raw)?;
-        }
-        run_on(u, &permits, &sel_c, &el, found_by, action, approval.is_some())
+        let same = || approval.map_or(Ok(()), |a| a.holds(&target_of(&el, sel_c.pid).name, &snapshot::read_tree(u, sel_c.hwnd, snapshot::MAX_DEPTH)?));
+        run_on(u, &permits, &sel_c, &el, found_by, action, approval.is_some(), &same)
     })
 }
 
-fn run_on(u: &IUIAutomation2, permits: &Permits, sel: &Selector, el: &IUIAutomationElement, found_by: FoundBy, action: Action, approved: bool) -> Result<Done, ToolError> {
+/// `same`: whether what was approved is still so, asked when the agent cursor has arrived.
+fn run_on(u: &IUIAutomation2, permits: &Permits, sel: &Selector, el: &IUIAutomationElement, found_by: FoundBy, action: Action, approved: bool, same: &dyn Fn() -> Result<(), ToolError>) -> Result<Done, ToolError> {
     let kind = kind_of(&action);
     let t = target_of(el, sel.pid);
     let risk = gate(permits, sel, &kind, &t, approved)?;
@@ -343,9 +357,9 @@ fn run_on(u: &IUIAutomation2, permits: &Permits, sel: &Selector, el: &IUIAutomat
         return Err(ToolError::Disabled(format!("\"{}\" is disabled", t.name)));
     }
     let rect = unsafe { el.CurrentBoundingRectangle() }.unwrap_or_default();
-    emit(ActionEvent::Started { rect: rect4(rect), kind: format!("{kind:?}") });
-    let r = unsafe { perform(u, sel, el, action) };
-    emit(ActionEvent::Finished { ok: r.is_ok(), verified: r.as_ref().is_ok_and(|d| d.0) });
+    begin(rect4(rect), format!("{kind:?}"))?;
+    let r = same().and_then(|_| unsafe { perform(u, sel, el, action) });
+    finished(r.is_ok(), r.as_ref().is_ok_and(|d| d.0));
     let (verified, observed, method) = r?;
     Ok(Done { verified, observed, method, found_by, risk })
 }
@@ -495,9 +509,14 @@ pub fn navigate_menu(permits: &Permits, hwnd: isize, path: Vec<String>, expect: 
     let approved = approval.is_some();
     uia::call(Duration::from_secs(10), move |u| {
         let pid = wins::pid_of(wins::hwnd(hwnd));
+        let raw = snapshot::read_tree(u, hwnd, snapshot::MAX_DEPTH)?;
         if let Some(a) = approval {
-            a.holds(&path.join(" > "), &snapshot::read_tree(u, hwnd, snapshot::MAX_DEPTH)?)?;
+            a.holds(&path.join(" > "), &raw)?;
         }
+        // Later only what is typed is compared: opening a menu changes the state of its own items.
+        let typed = |raw: &[snapshot::Raw]| raw.iter().filter(|r| is_typed(r)).filter_map(|r| filled(std::slice::from_ref(r)).pop()).collect::<Vec<_>>();
+        let was = if approved { typed(&raw) } else { vec![] };
+        let same = || if !approved || typed(&snapshot::read_tree(u, hwnd, snapshot::MAX_DEPTH)?) == was { Ok(()) } else { Err(ToolError::Denied(CHANGED.into())) };
         let clean = |s: &str| s.replace('&', "").trim().to_lowercase();
         for (i, step) in path.iter().enumerate() {
             let mut hit = None;
@@ -520,10 +539,10 @@ pub fn navigate_menu(permits: &Permits, hwnd: isize, path: Vec<String>, expect: 
             let last = i + 1 == path.len();
             let can_expand = unsafe { el.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) }.is_ok();
             if !last && can_expand {
-                run_on(u, &permits, &sel, &el, FoundBy::RuntimeId, Action::Expand(true), approved)?;
+                run_on(u, &permits, &sel, &el, FoundBy::RuntimeId, Action::Expand(true), approved, &same)?;
             } else {
                 let e = if last { expect.clone() } else { Expect::Nothing };
-                let done = run_on(u, &permits, &sel, &el, FoundBy::RuntimeId, Action::Invoke(e), approved)?;
+                let done = run_on(u, &permits, &sel, &el, FoundBy::RuntimeId, Action::Invoke(e), approved, &same)?;
                 if last {
                     return Ok(Done { observed: format!("{} > {}", path.join(" > "), done.observed), ..done });
                 }

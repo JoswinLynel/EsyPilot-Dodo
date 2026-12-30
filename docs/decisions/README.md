@@ -65,6 +65,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-059 | Excel cells are filled through Excel's own sheet object; a formula always asks | Accepted; reported to the owner with step 7 |
 | D-060 | Opening an app the person did not name asks every time | Accepted (owner, 30 Dec) |
 | D-061 | Voice in: `whisper-rs` and `cpal`, a short window with a check for repetition, and the microphone opened at the press | Accepted (owner agreed to the libraries and model files, 30 Dec); the rest reported with step 8 |
+| D-062 | Voice out through Windows' own voices and `waveOut`; every action waits for the agent cursor to arrive | Accepted; reported to the owner with step 9 |
 
 ## D-001 One Rust core process; windows are views
 
@@ -363,3 +364,9 @@ Choice, in three parts:
 3. **The microphone opens when the shortcut goes down,** not 0.3 s later when the press turns out to be a hold; otherwise the first word is lost. The panel shows "Listening" from the first sound that arrives. A tap opens the microphone for a moment too, and what it recorded is dropped. Alternative: open it only after 0.3 s and ask the person to wait for "Listening".
 
 D-060 counts a spoken request or answer like a typed one.
+
+## D-062 Spoken replies, and actions that wait for the agent cursor
+
+Choice, spoken replies: Windows' `SpeechSynthesizer` makes the sound (a British voice, else Windows' own choice) and `waveOut` plays it. Only a question, a card, a pause that needs the person, the end of a task and a problem with a recording are said, one sentence each; longer ones are replaced by a fixed sentence that points to the panel. A step that could not be confirmed is never announced as done. Nothing is said while the microphone is open, and what was missed is not said later. Alternatives: `PlaySound`, which was tried first and could not be cut off from another thread; keeping the speaker open between replies, which starts sooner but keeps Windows from going to sleep. Trade-off: a reply starts about 0.2 s after it appears on screen.
+
+Choice, agent cursor: an action is announced, the cursor glides to its control, and only then is the action carried out, at most half a second later. Reading does not wait. Everything that has to hold for the action (the window in front, the focus, an approval that still matches the window) is checked again after the cursor has arrived, so the wait opens no gap; in a menu the later look compares what is typed in the window, because opening a menu changes the state of its own items. A stop while the cursor is on its way means nothing is done. If the person moves the mouse or presses a key meanwhile, typing, keys and clicks wait until they have been still for as long as the cursor takes, and give up after 3 s; once EsyPilot types or clicks, any input stops it as before (D-033). Alternative: moving the cursor beside the action, which is faster but shows a control after it was already used. Trade-off: up to half a second more per step.

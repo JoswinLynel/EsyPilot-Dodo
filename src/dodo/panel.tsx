@@ -26,8 +26,19 @@ export function word(t: Task | null, mood: Mood): [string, boolean] {
   }
 }
 
-export const faceOf = (t: Task | null, mood: Mood): Mood =>
-  mood !== "idle" || !t ? mood : t.state === "cancelled" || (t.state === "paused" && !t.ask?.needs_you) ? "stopped" : "idle";
+/** Listening, speaking and Esc twice come first, then what the task is doing. */
+export function faceOf(t: Task | null, mood: Mood): Mood {
+  if (mood !== "idle" || !t) return mood;
+  switch (t.state) {
+    case "question": case "approval": return "waiting";
+    case "paused": return t.ask?.needs_you ? "waiting" : "stopped";
+    case "acting": case "checking": return "working";
+    case "done": return "done";
+    case "failed": case "interrupted": return "problem";
+    case "cancelled": return "stopped";
+    default: return "thinking";
+  }
+}
 
 const clock = (ms: number) => {
   const s = Math.floor(ms / 1000), two = (n: number) => String(n).padStart(2, "0");

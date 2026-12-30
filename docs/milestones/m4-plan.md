@@ -312,6 +312,19 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 - **For later:** the two model files sit in a `models` folder beside the program and are not in git. The installer has to bring them.
 - **Spent:** nothing by the tests. The owner's own try used a little of their credit, not measured.
 
+**Progress, 30 December 2026 (step 9).** EsyPilot says one short sentence when a task ends or needs the person, the green arrow goes to each control before it is used, and Dodo's face follows the task (D-062). No download, no new library, no Gemini request.
+
+- **Spoken replies:** a question, a card, a pause that needs the person, the end of a task, and a problem with a recording. One sentence each, in a British Windows voice; a long one is replaced by "Done. The answer is in the panel." and the like. A step that could not be confirmed is said as "Not confirmed", never as done. "Spoken replies" in Settings turns them off. The words are not logged.
+- **Speed:** a reply is heard 0.23 s after the question is on screen. It was last heard 2 ms after the task was stopped, 3 ms after the second Esc, and at most 0.35 s after the test began to press the shortcut, pressing included. The first version did not stop early at all (`PlaySound` cannot be cut off from another thread); the test showed it, and the sound is now played another way.
+- **The arrow** was on the control before every one of 171 actions of nine kinds, on the tests' own windows; the longest wait was 0.32 s. Stopped while the arrow travels, nothing is done.
+- **A gap found and closed:** for typing, keys and clicks the approval was compared with the window before the arrow travelled, not after. It is now compared again on arrival. The test changes the window while the arrow is on its way to a key press, a click and a button: all three were refused.
+- **A moving hand:** in the first run a real click was cancelled by input during that wait, as a hand still on the mouse after a yes would do. EsyPilot now waits until the person has been still for as long as the arrow takes, and gives up after 3 s. Once it types or clicks, any input stops it as before.
+- **Dodo's faces:** at rest, listening, thinking, working, waiting, speaking, done, not finished, stopped. They were not in the approved drawings, so the owner is shown a picture. The unslop check of the faces and of the changed Settings cards found nothing to change; Settings now has the approved order and texts.
+- **Other checks, on the final version:** unit tests 92 of 92; voice test 18 of 18; panel test 128 of 128; self-test 18 of 18; `--task-test` 8 of 8; `provider-check.mjs` 85 of 85. Automation suite with real apps: 88 passed and 4 failed, the same four as in steps 7 and 8 (Windows refuses to bring the test window to the front). It ran just before a last build that only removed an unneeded word from a test.
+- **Memory** with the main window closed: 204 and 203 MB, against 199 and 200 MB for step 8 measured in turn. One earlier run showed 238 MB, which did not come back.
+- **Not tested:** headphones or another speaker, a speaker unplugged during a reply, more than one monitor, and the arrow with Windows' animation effects off. In a real click the arrow points at the control and does not follow the real pointer.
+- **Spent:** nothing.
+
 ## 11. Order of work
 
 | Step | Work | Proven by |

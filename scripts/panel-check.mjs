@@ -39,7 +39,18 @@ async function attach(page) {
   throw new Error(`no ${page} window`);
 }
 
+// Started once to make its database, so that the run itself says nothing aloud.
 let app = start(), w;
+for (let i = 0; i < 100 && !existsSync(join(data, "esypilot.db")); i++) await sleep(100);
+await sleep(2000);
+app.kill();
+await sleep(1000);
+{
+  const db = new DatabaseSync(join(data, "esypilot.db"));
+  db.prepare("INSERT INTO settings (key, value) VALUES ('speak', 'false') ON CONFLICT(key) DO UPDATE SET value = 'false'").run();
+  db.close();
+}
+app = start();
 const text = () => w.js("document.querySelector('.panel, .main')?.innerText ?? ''");
 const until = async (what, ms = 8000) => { const end = Date.now() + ms; let t; do { t = await text(); if (t.includes(what)) return true; await sleep(40); } while (Date.now() < end); console.log(`waited for "${what}", saw:\n${t}`); return false; };
 const codes = { Tab: 9, Enter: 13, Escape: 27, Space: 32, ArrowDown: 40, End: 35 };
@@ -91,6 +102,8 @@ try {
   check("opened by the shortcut, the field has the keyboard", (await at()) === "Type a task", await at());
   await said("01-rest", "Ready", "Nothing running", "EsyPilot asks before it sends, deletes or replaces something.", "to talk");
   await picture("01-rest");
+  await emit("assistant://state", "speaking");
+  await picture("01b-speaking");
   await emit("assistant://state", "listening");
   await until("Listening");
   await said("02-listening", "Let go when you have finished", "The microphone is open only while you hold the keys.");
@@ -280,6 +293,18 @@ try {
   check("nothing allowed yet", await until("No apps yet", 1000) && await until("No folders yet", 1000));
   await w.js("document.querySelector('[aria-label=\"Allowed apps\"]').scrollIntoView()");
   await picture("27-none", ".main");
+  await w.js("document.querySelector('.card[aria-label=\"Voice\"]').scrollIntoView({ block: 'center' })");
+  await picture("29-voice", ".main");
+  const speak = () => w.js("document.querySelector('[role=switch][aria-label=\"Spoken replies\"]').getAttribute('aria-checked')");
+  check("Spoken replies shows that it is off", (await speak()) === "false");
+  await w.js("document.querySelector('.card[aria-label=\"Voice\"] .btn').focus()");
+  await press("Tab");
+  check("the switch is reached by keyboard", (await at()) === "Spoken replies", await at());
+  await press("Space", 400);
+  const saved = () => { const d = new DatabaseSync(join(data, "esypilot.db")); const v = d.prepare("SELECT value FROM settings WHERE key = 'speak'").get().value; d.close(); return v; };
+  check("turning it on is saved", (await speak()) === "true" && saved() === "true", saved());
+  await press("Space", 400);
+  check("and off again", (await speak()) === "false" && saved() === "false", saved());
   await w.js("window.__TAURI_INTERNALS__.invoke('permits_remove', { kind: 'app', id: 'nothing' })");
   const db = new DatabaseSync(join(data, "esypilot.db"));
   const day = (d) => new Date(2026, 11, d).getTime();

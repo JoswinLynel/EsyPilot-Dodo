@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Settings = { dodo: boolean; cursor: boolean; shortcut: string; tone: Tone };
+export type Settings = { dodo: boolean; cursor: boolean; shortcut: string; tone: Tone; speak: boolean };
 export type Tone = "mint" | "sky" | "peach" | "stone";
 export type AppState = {
   settings: Settings;
@@ -13,8 +13,8 @@ export type AppState = {
   /** This PC can turn speech into text. */
   voice: boolean;
 };
-/** What the Rust core tells Dodo about the agent (decision D-022). Later milestones add thinking, acting, waiting, done. */
-export type Mood = "idle" | "listening" | "hearing" | "stopped";
+/** How Dodo looks (decision D-022). The Rust core sends the first five; the others follow the task (`faceOf`). */
+export type Mood = "idle" | "listening" | "hearing" | "speaking" | "stopped" | "thinking" | "working" | "waiting" | "done" | "problem";
 /** Speech that started nothing: why, and the words if there were any (src-tauri/src/speech/mod.rs, `tell`). */
 export type Said = { text: string; problem: string };
 
@@ -105,4 +105,4 @@ export const providerStop = () => invoke<void>("provider_stop");
 export const providerPage = (page: "keys" | "billing") => invoke<void>("provider_page", { page });
 
 /** Names people see for settings keys. */
-export const settingNames: Record<string, string> = { dodo: "Show Dodo", cursor: "Agent cursor", shortcut: "Shortcut", tone: "Dodo's colour" };
+export const settingNames: Record<string, string> = { dodo: "Show Dodo", cursor: "Agent cursor", shortcut: "Shortcut", tone: "Dodo's colour", speak: "Spoken replies" };

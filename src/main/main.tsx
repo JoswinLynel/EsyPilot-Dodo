@@ -108,7 +108,7 @@ function ShortcutPicker({ shortcut, ok, save, retry }: { shortcut: string; ok: b
   return (
     <>
       <div className="row">
-        <div className="row-text">Hold to talk, tap to type<span className="small">Works in any app. Press Esc twice to stop EsyPilot at any time.</span></div>
+        <div className="row-text">Hold to talk, tap to type<span className="small">Works in any app. Your voice is turned into text on this PC and not kept.</span></div>
         <div className="row-actions stack">
           {recording ? <span className="small" role="status">Press the new keys, or Esc to cancel</span> : <span className="keys" aria-label={`Shortcut ${shortcut}`}>{keys(shortcut)}</span>}
           <button className="btn" onClick={() => { setMessage(""); setRecording(!recording); }}>{recording ? "Cancel" : "Change"}</button>
@@ -299,20 +299,24 @@ function App() {
               <Allowed />
               <div className="grid">
                 <section className="card" aria-label="Dodo"><div className="card-head"><h2 className="card-title">Dodo</h2></div><DodoControls s={s} change={change} /></section>
+                <section className="card" aria-label="Voice">
+                  <div className="card-head"><h2 className="card-title">Voice</h2></div>
+                  <ShortcutPicker shortcut={s.shortcut} ok={state.shortcut_ok} retry={() => change({})}
+                    save={(shortcut) => saveSettings({ ...s, shortcut }).then(setState)} />
+                  <div className="row">
+                    <div className="row-text">Spoken replies<span className="small">Says one short sentence when a task ends or needs you.</span></div>
+                    <Switch label="Spoken replies" checked={s.speak} onChange={(v) => change({ speak: v })} />
+                  </div>
+                </section>
                 <section className="card" aria-label="Agent cursor">
                   <div className="card-head"><h2 className="card-title">Agent cursor</h2></div>
                   <div className="row">
-                    <div className="row-text">Show where EsyPilot acts<span className="small">A green arrow moves to each control EsyPilot uses. It is not your mouse pointer, it never clicks for you, and it is left out of screenshots.</span></div>
+                    <div className="row-text">Show where EsyPilot acts<span className="small">A green arrow moves to each control EsyPilot uses. It is not your mouse pointer.</span></div>
                     <div className="row-actions">
                       <button className="btn" onClick={preview} disabled={!s.cursor}>Preview</button>
                       <Switch label="Show where EsyPilot acts" checked={s.cursor} onChange={(v) => change({ cursor: v })} />
                     </div>
                   </div>
-                </section>
-                <section className="card" aria-label="Shortcut">
-                  <div className="card-head"><h2 className="card-title">Shortcut</h2></div>
-                  <ShortcutPicker shortcut={s.shortcut} ok={state.shortcut_ok} retry={() => change({})}
-                    save={(shortcut) => saveSettings({ ...s, shortcut }).then(setState)} />
                 </section>
                 <section className="card" aria-label="Your data">
                   <div className="card-head"><h2 className="card-title">Your data</h2></div>

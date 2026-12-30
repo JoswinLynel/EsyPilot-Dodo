@@ -2,6 +2,7 @@
 //! becomes text on this PC with Whisper. The recording lives in memory, is never written or sent, and is gone as soon as
 //! it is text. It stands on its own: no other dictation app is needed, used or looked for.
 //! Capture and engine settings come from EsyType (audio.rs, stt.rs), where they were measured.
+pub mod say;
 pub mod trial;
 
 use crate::agent::{self, Said, State};
@@ -57,6 +58,7 @@ pub fn missing() -> Option<&'static str> {
 /// The shortcut went down. The microphone opens now and not when the press turns out to be a hold, or the first word
 /// would be lost; a tap drops what it recorded.
 pub fn press(app: &AppHandle) {
+    say::stop(); // or the microphone hears it
     let (tx, rx) = channel();
     *TAKE.lock().unwrap() = Some(tx);
     let (app, cancels) = (app.clone(), CANCELS.load(SeqCst));
@@ -93,6 +95,7 @@ pub fn release(keep: bool) {
 /// Esc twice: the microphone closes and nothing of what was said is used.
 pub fn cancel() {
     CANCELS.fetch_add(1, SeqCst);
+    say::stop();
     release(false);
 }
 
@@ -107,6 +110,7 @@ fn show(app: &AppHandle) {
 
 fn tell(app: &AppHandle, text: &str, problem: &str) {
     let _ = app.emit_to("dodo", "voice://said", json!({"text": text, "problem": problem}));
+    say::say(app, say::short(problem, problem));
 }
 
 struct Taken {

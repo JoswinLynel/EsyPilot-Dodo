@@ -2,7 +2,7 @@
 //! task; it cannot change a setting, a permission or the key.
 use crate::agent::quick::Quick;
 use crate::agent::tools::Desk;
-use crate::agent::{self, Said};
+use crate::agent::{self, Said, State};
 use crate::automation::permits::{self, Grant};
 use crate::provider;
 use crate::Shared;
@@ -28,6 +28,12 @@ pub fn watch(app: &AppHandle) {
     let app = app.clone();
     agent::on_change(move || {
         let _ = app.emit_to("dodo", "task", ());
+        crate::speech::say::follow(&app);
+        // The pointer stays with its last control while EsyPilot works or a card waits, and leaves when it lets go.
+        let busy = agent::shown().is_some_and(|c| !matches!(c.view().state, State::Question | State::Paused) && !c.view().state.ended());
+        if let Some(c) = app.state::<Shared>().cursor.as_ref().filter(|_| !busy) {
+            c.hide();
+        }
         let h = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(stop) = h.state::<Shared>().stop_menu.lock().unwrap().as_ref() {

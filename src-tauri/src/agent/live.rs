@@ -359,6 +359,82 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
     checks
 }
 
+/// What happens while the agent cursor is still on its way to a control: after a stop nothing is done to that control,
+/// and a yes no longer counts once the window has changed.
+pub fn on_the_way(db: &Arc<Mutex<Connection>>, fx: &Fixture, cursor: &crate::overlay::Cursor) -> Vec<Test> {
+    let provider = "tools-test";
+    let _ = permits::grant_app(&db.lock().unwrap(), "powershell.exe", "", provider);
+    // First, while the test window is still in front: a yes to keys, a click and a button.
+    let title = wins::info(fx.hwnd).title;
+    let h = fx.hwnd.0 as isize;
+    let name = uia::call(Duration::from_secs(5), move |u| {
+        let s = snapshot::take(u, h)?;
+        let (_, sel) = s.by_automation_id("name").ok_or(crate::automation::error::ToolError::NotFound("name".into()))?;
+        Ok(unsafe { snapshot::find_again(u, sel)?.0.CurrentNativeWindowHandle()? }.0 as isize)
+    }).unwrap_or(0);
+    let mut d = Desk::new(db.clone(), provider, "Google").for_test_windows(&[fx.pid]);
+    let run = |d: &mut Desk, name: &str, args: Value, card: Option<&Card>| match d.act(&ToolCall { id: "1".into(), name: name.into(), args: Ok(args) }, card, &mut || ()) {
+        Outcome::Done { content, .. } | Outcome::Unclear { content, .. } | Outcome::Failed { content, .. } => content,
+        Outcome::Touched { short } => short,
+        Outcome::Behind { app } => format!("behind: {app}"),
+    };
+    let find = |text: &str, what: &str| text.lines().find(|l| l.contains(what)).and_then(|l| l.split(' ').next()).unwrap_or("none").to_string();
+    let window = find(&run(&mut d, "list_windows", json!({}), None), &title);
+    let look = run(&mut d, "inspect_window", json!({"window": window}), None);
+    fx.command("status Waiting");
+    std::thread::sleep(Duration::from_millis(400));
+    let mut said = Vec::new();
+    for (i, (tool, args)) in [
+        ("press_keys", json!({"control": find(&look, "edit \"Name\""), "keys": "Delete", "expect": "x"})),
+        ("click_at", json!({"control": find(&look, "button \"Apply\""), "expect": "Applied"})),
+        ("press_button", json!({"control": find(&look, "button \"Send\""), "expect": "Pressed Send"})),
+    ].into_iter().enumerate() {
+        let Check::Ask(card) = d.check(&ToolCall { id: "1".into(), name: tool.into(), args: Ok(args.clone()) }) else {
+            said.push((tool, "did not ask".to_string(), false));
+            continue;
+        };
+        cursor.move_to(40, 40);
+        cursor.wait_settled(Duration::from_secs(2));
+        let c = cursor.clone();
+        let other = std::thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(10);
+            while c.settled() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let text = windows::core::HSTRING::from(format!("Mallory {i}"));
+            unsafe { windows::Win32::UI::WindowsAndMessaging::SendMessageW(wins::hwnd(name), windows::Win32::UI::WindowsAndMessaging::WM_SETTEXT, None, Some(windows::Win32::Foundation::LPARAM(text.as_ptr() as isize))) };
+            !c.settled()
+        });
+        let outcome = run(&mut d, tool, args, Some(&card));
+        said.push((tool, outcome, other.join().unwrap_or(false)));
+    }
+    let status = holds(fx, "status");
+    let refused = said.iter().all(|(_, o, changed)| *changed && o.contains("changed after you approved"));
+    let yes = Test { name: "agent_yes_refused_while_the_cursor_travels", pass: Some(refused && said.len() == 3 && status == "Waiting"), detail: format!("{said:?}; status {status:?}") };
+
+    let calls = vec![
+        ("list_windows", json!({})),
+        ("inspect_window", json!({"window": format!("@\"{title}\"")})),
+        ("set_text", json!({"control": "@edit \"Name\"", "text": "never"})),
+    ];
+    cursor.hide();
+    std::thread::sleep(Duration::from_millis(100));
+    let (before, c) = (holds(fx, "name"), cursor.clone());
+    let watcher = std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(20);
+        while c.settled() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        !c.settled() && stop_current()
+    });
+    let r = task(db, Desk::new(db.clone(), provider, "Google").for_test_windows(&[fx.pid]), calls, |_| Said::Yes);
+    let stopped = watcher.join().unwrap_or(false);
+    let now = holds(fx, "name");
+    std::thread::sleep(Duration::from_millis(600));
+    let gone = cursor.tip().is_none();
+    vec![yes, Test { name: "agent_stopped_before_the_cursor_arrives", pass: Some(stopped && r.end == State::Cancelled && now == before && gone), detail: format!("stopped on its way {stopped}; {:?}; field {before:?}, then {now:?}; cursor hidden {gone}", r.end) }]
+}
+
 /// While Windows refuses to bring a window forward, typing into it is not started and the person is asked instead.
 pub fn behind(db: &Arc<Mutex<Connection>>, windows: [&Fixture; 2]) -> Test {
     let provider = "tools-test";

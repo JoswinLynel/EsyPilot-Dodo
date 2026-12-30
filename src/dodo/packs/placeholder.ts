@@ -21,15 +21,37 @@ function features(ctx: CanvasRenderingContext2D, pose: Pose) {
     ctx.ellipse(x, 73, 6.5, 3.6, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  const listening = pose.mood === "listening";
-  const r = listening ? 6 : 5.2, ey = listening ? 60 : 62;
-  const lid = pose.mood === "stopped" ? Math.max(pose.blink, 0.45) : pose.blink;
-  const dx = pose.lookX * 3, dy = pose.lookY * 2.5;
+  const { mood } = pose;
+  const listening = mood === "listening", wide = listening || mood === "waiting";
+  const r = wide ? 6 : 5.2, ey = wide ? 60 : 62;
+  const lid = Math.max(pose.blink, mood === "stopped" ? 0.45 : mood === "working" ? 0.2 : 0);
+  // Thinking looks up, working looks at the screen beside it.
+  const [gx, gy] = mood === "thinking" || mood === "hearing" ? [-0.5, -1.2] : mood === "working" ? [-1, 0] : [0, 0];
+  const dx = (pose.lookX * (mood === "working" ? 0.7 : 1) + gx) * 3, dy = (pose.lookY + gy) * 2.5;
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineCap = "round";
+  // Brows: raised when it waits for the person, sloping when something is not finished.
+  if (mood === "waiting" || mood === "problem") {
+    ctx.lineWidth = 2.4;
+    for (const [x, out] of [[46, -1], [74, 1]]) {
+      ctx.beginPath();
+      ctx.moveTo(x + out * 5.5, mood === "waiting" ? 48.5 : 53);
+      if (mood === "waiting") ctx.quadraticCurveTo(x, 45, x - out * 5.5, 48.5);
+      else ctx.lineTo(x - out * 4.5, 49.5);
+      ctx.stroke();
+    }
+  }
   for (const x of [46, 74]) {
     const ry = r * (1 - lid);
+    if (mood === "done") {
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 5.5, 64);
+      ctx.quadraticCurveTo(x, 56, x + 5.5, 64);
+      ctx.stroke();
+      continue;
+    }
     if (ry < 1.2) {
       ctx.lineWidth = 2.6;
       ctx.beginPath();
@@ -53,7 +75,22 @@ function features(ctx: CanvasRenderingContext2D, pose: Pose) {
   if (listening) {
     ctx.ellipse(60, 77, 4.2, 4.8, 0, 0, Math.PI * 2);
     ctx.fill();
-  } else if (pose.mood === "stopped") {
+  } else if (mood === "speaking") {
+    ctx.ellipse(60, 76.5, 5.4, 1.6 + 2.8 * Math.abs(Math.cos(pose.t * 9)), 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (mood === "problem") {
+    ctx.moveTo(54, 78);
+    ctx.quadraticCurveTo(60, 73.5, 66, 78);
+    ctx.stroke();
+  } else if (mood === "done") {
+    ctx.moveTo(51, 73);
+    ctx.quadraticCurveTo(60, 83, 69, 73);
+    ctx.stroke();
+  } else if (mood === "thinking" || mood === "hearing" || mood === "working") {
+    ctx.moveTo(56, 76.5);
+    ctx.quadraticCurveTo(60, 78.5, 64, 76.5);
+    ctx.stroke();
+  } else if (mood === "stopped") {
     ctx.moveTo(55, 76);
     ctx.lineTo(65, 76);
     ctx.stroke();

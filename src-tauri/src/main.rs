@@ -227,6 +227,38 @@ fn cursor_demo(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Kept only while the automation test looks: each action, whether the cursor's tip was on its control before the action
+/// began, and how long the action waited for that.
+pub static ARRIVALS: std::sync::Mutex<Option<Vec<(String, bool, u128)>>> = std::sync::Mutex::new(None);
+
+/// The agent cursor goes to each control before EsyPilot uses it, and shows whether that worked. It arrives first, in at
+/// most half a second, so it never shows something that has already happened; a stop on the way there still counts.
+fn follow_actions(app: &AppHandle) {
+    use automation::tools::{set_sink, ActionEvent};
+    let app = app.clone();
+    set_sink(move |e| {
+        let s = app.state::<Shared>();
+        if let Some(c) = s.cursor.as_ref().filter(|_| s.settings.lock().unwrap().cursor) {
+            match e {
+                ActionEvent::Started { .. } if agent::stopping() => {}
+                ActionEvent::Started { rect: [left, top, right, bottom], kind } => {
+                    c.point_at(windows::Win32::Foundation::RECT { left: *left, top: *top, right: *right, bottom: *bottom });
+                    if kind != "Read" {
+                        let at = Instant::now();
+                        c.wait_settled(Duration::from_millis(500));
+                        if let Some(seen) = ARRIVALS.lock().unwrap().as_mut() {
+                            let there = c.tip().is_some_and(|(x, y)| (*left..=*right).contains(&x) && (*top..=*bottom).contains(&y));
+                            seen.push((kind.clone(), there, at.elapsed().as_millis()));
+                        }
+                    }
+                }
+                ActionEvent::Finished { ok, .. } => c.show_result(*ok),
+            }
+        }
+        !agent::stopping()
+    });
+}
+
 /// Dodo window only. The Dodo page asks for its size (its character pack decides it, D-022); the core places the window
 /// at the bottom right. `panel` lets the window have the keyboard (D-025); `take` moves it there now, which the page asks
 /// for only after the person opened the panel or clicked its text field, never because a card came up (D-058).
@@ -551,6 +583,7 @@ fn main() {
             let h = app.handle().clone();
             // Here and not earlier: a second EsyPilot has ended by now, so it never marks a running task.
             panel::watch(&h);
+            follow_actions(&h);
             {
                 let s = h.state::<Shared>();
                 let db = s.db.lock().unwrap();

@@ -35,8 +35,10 @@ export class Animator {
     if (mood === this.pose.mood) return;
     this.pose.mood = mood;
     const now = performance.now();
+    this.tweens = [];
+    for (const key of ["lift", "lookX", "lookY", "blink"] as const) this.tweens.push({ key, from: this.pose[key], to: 0, start: now, dur: 200 });
+    if (mood === "waiting" || mood === "done") this.hop(now + 200);
     if (mood === "stopped") this.tweens.push({ key: "squash", from: 0.08, to: 0, start: now, dur: 320 });
-    if (mood === "idle") this.tweens.push({ key: "lift", from: this.pose.lift, to: 0, start: now, dur: 200 }, { key: "lookY", from: this.pose.lookY, to: 0, start: now, dur: 200 });
     this.kick();
   }
 
@@ -52,7 +54,7 @@ export class Animator {
   }
 
   private moving() {
-    return !this.still.matches && (this.tweens.length > 0 || this.pose.mood === "listening");
+    return !this.still.matches && (this.tweens.length > 0 || this.pose.mood === "listening" || this.pose.mood === "speaking");
   }
 
   private kick() {
@@ -87,16 +89,28 @@ export class Animator {
     this.pack.draw(this.ctx, this.pose, this.tone);
   }
 
-  /** Every few seconds at rest: a blink, a look around, or now and then a little hop. */
+  /** Every few seconds at rest: a blink, a look around, or now and then a little hop. More often while it works. */
   private scheduleIdle() {
     this.timer = window.setTimeout(() => {
-      if (!this.still.matches && this.pose.mood === "idle" && !document.hidden) this.idleMoment(performance.now());
+      if (!this.still.matches && !document.hidden) this.idleMoment(performance.now());
       this.scheduleIdle();
-    }, 3000 + Math.random() * 5000);
+    }, this.pose.mood === "working" ? 1800 : 3000 + Math.random() * 5000);
+  }
+
+  private hop(start: number) {
+    const add = (key: Key, from: number, to: number, after: number, dur: number) => this.tweens.push({ key, from, to, start: start + after, dur });
+    add("squash", 0, 0.08, 0, 110);
+    add("squash", 0.08, -0.05, 110, 170);
+    add("lift", 0, 7, 110, 190);
+    add("lift", 7, 0, 300, 230);
+    add("squash", -0.05, 0.06, 300, 230);
+    add("squash", 0.06, 0, 530, 160);
   }
 
   private idleMoment(now: number) {
-    const roll = Math.random();
+    const mood = this.pose.mood;
+    if (mood === "listening" || mood === "speaking" || mood === "stopped" || mood === "done") return;
+    const roll = mood === "idle" ? Math.random() : mood === "working" ? 0.7 : 0; // at work it looks around, else it blinks
     const add = (key: Key, from: number, to: number, after: number, dur: number) => this.tweens.push({ key, from, to, start: now + after, dur });
     if (roll < 0.6) {
       add("blink", 0, 1, 0, 70);
@@ -105,15 +119,10 @@ export class Animator {
       const x = (Math.random() * 2 - 1) * 0.85, y = (Math.random() * 2 - 1) * 0.4;
       add("lookX", this.pose.lookX, x, 0, 260);
       add("lookY", this.pose.lookY, y, 0, 260);
-      add("lookX", x, 0, 1600, 320);
-      add("lookY", y, 0, 1600, 320);
+      add("lookX", x, 0, 1100, 320);
+      add("lookY", y, 0, 1100, 320);
     } else {
-      add("squash", 0, 0.08, 0, 110);
-      add("squash", 0.08, -0.05, 110, 170);
-      add("lift", 0, 7, 110, 190);
-      add("lift", 7, 0, 300, 230);
-      add("squash", -0.05, 0.06, 300, 230);
-      add("squash", 0.06, 0, 530, 160);
+      this.hop(now);
     }
     this.kick();
   }
