@@ -4,8 +4,8 @@ Status: Milestone 0, 19 December 2026. Likelihood and impact: H, M, L. Reviewed 
 
 | ID | Risk | L | I | Mitigation | When |
 |---|---|---|---|---|---|
-| R-01 | New Outlook's web-based compose window does not expose recipients, body or Send reliably to UI Automation | M | H | Read-only spike in M2 before any Outlook code; fallback to Graph with sign-in for Microsoft accounts | M2 |
-| R-02 | The owner's Outlook account is Gmail or IMAP, so Graph cannot help | M | M | Ask now (D-016); UI Automation path does not depend on Graph | M0 |
+| R-01 | On hold with Outlook (D-064). New Outlook's web-based compose window does not expose recipients, body or Send reliably to UI Automation | M | H | Read-only spike in M2 before any Outlook code; fallback to Graph with sign-in for Microsoft accounts | M2 |
+| R-02 | Closed: Gmail is connected directly (D-064). The owner's Outlook account is Gmail or IMAP, so Graph cannot help | M | M | Ask now (D-016); UI Automation path does not depend on Graph | M0 |
 | R-03 | Prompt injection through emails, documents or pages leads to an unwanted action | M | H | Untrusted-content labelling, per-task tool scoping, approvals on read-back payloads, recipient highlighting, injection test cases | M4, M5 |
 | R-04 | A generic tool performs a consequential action that the label classifier misses | M | H | Target-based risk rules, adapter overrides, sensitive-app defaults, approval, Esc twice, audit log | M2, M4 |
 | R-05 | Speech recognition slower than the 0.5 to 2 s target on CPU-only laptops (Base 2.3 to 2.6 s here) | H | M | Shortened window with repetition guard; Tiny option; honest figures in setup | M4 |

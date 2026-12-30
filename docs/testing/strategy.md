@@ -12,7 +12,7 @@ Status: proposed in Milestone 0. Rule from the brief: mock functionality is neve
 | Live provider checks | One probe and one tool round trip per configured provider with the owner's key, cheapest model | Opt-in script | Milestone ends |
 | Automation integration | Every tool against the fixture app: a WinForms window built by the test through PowerShell, with text boxes, buttons, lists, menus, toggles and a slow-responding mode | PowerShell suites, as in EsyType | Every automation change |
 | End to end | Voice request to verified result, using recorded audio injected in a test build instead of the microphone (EsyType's e2e feature) | Test build with its own identifier and data folder | Milestone ends |
-| Real apps | Explorer, Excel and new Outlook | Only with the owner's permission and presence; Outlook with a test mailbox | Milestone ends |
+| Real apps | Explorer, Excel and Gmail | Only with the owner's permission and presence; Gmail with a test account | Milestone ends |
 
 ## 2. Safety rules for tests
 

@@ -1,5 +1,7 @@
 # Outlook acceptance test: architecture
 
+**On hold since 30 December 2026: the owner chose Gmail instead (D-064); see the [Milestone 5 plan](../milestones/m5-plan.md).** Kept for the day Outlook comes back.
+
 Status: proposed in Milestone 0. Request under test: "Could you please send this message to Cecilia on Outlook?"
 
 ## 1. What is on the development PC

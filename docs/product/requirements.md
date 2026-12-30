@@ -4,7 +4,7 @@ Status: draft for Milestone 0 approval, 19 December 2026. Source: the owner's ma
 
 ## 1. The product in one paragraph
 
-EsyPilot is a Windows desktop agent. The person holds a shortcut and says what they want ("send this to Cecilia on Outlook"), or types it. EsyPilot works out the steps, carries them out in the person's own applications through Windows UI Automation and other supported interfaces, checks each result, and reports what it did. It asks before anything consequential, such as sending, deleting or submitting. Dodo, an animated companion that lives at the bottom right of the desktop, is how people talk to it; a second, visual cursor shows where the agent is acting. EsyPilot is not a chatbot that tells people what to click.
+EsyPilot is a Windows desktop agent. The person holds a shortcut and says what they want ("send this to Cecilia"), or types it. EsyPilot works out the steps, carries them out in the person's own applications through Windows UI Automation and other supported interfaces, checks each result, and reports what it did. It asks before anything consequential, such as sending, deleting or submitting. Dodo, an animated companion that lives at the bottom right of the desktop, is how people talk to it; a second, visual cursor shows where the agent is acting. EsyPilot is not a chatbot that tells people what to click.
 
 **Core rule:** the model decides what should happen; the Rust execution engine does it and proves it happened.
 
@@ -16,7 +16,7 @@ Jobs, in the order the first release supports them:
 
 1. Open or switch to an application.
 2. Find a file or a recent document.
-3. Draft an email in Outlook to a named person, check it, and send it after approval.
+3. Draft an email in Gmail to a named person, check it, and send it after approval.
 4. Read what is on screen in a supported app and answer questions about it.
 5. Multi-step document work (CV against a job description). Later milestone; see section 8.
 
@@ -40,7 +40,7 @@ In:
 - The secondary cursor.
 - Bring-your-own-key providers: Anthropic, OpenAI, Google Gemini, and any OpenAI-compatible endpoint (OpenRouter, Groq and similar).
 - Typed Windows tools: discover and launch apps, find and inspect windows, read and act on controls, keyboard input, file search and safe file operations.
-- Outlook: new email to a named contact, with disambiguation, draft check and approval. The development PC has only the **new** Outlook, so this is built for new Outlook first.
+- Gmail: new email to a named contact, with disambiguation, draft check and approval. Outlook is on hold (D-064).
 - History, insights, settings, permissions, help, setup wizard for Cloud mode.
 
 Out of the first release, and not shown as working: Local mode, Hybrid mode, continuous listening, inbox triage, browser and web-mail automation, payments, anything needing administrator rights.
@@ -77,7 +77,7 @@ IDs are referenced from the roadmap and tests.
 
 - **FR-16 Apps.** Find installed apps (desktop and Store apps), launch them, wait until ready, and switch to running ones.
 - **FR-17 Files.** Find files by name, type and date in permitted folders and recent items; open, copy, move and rename with approval rules from the [security model](../architecture/security-model.md).
-- **FR-18 Outlook.** The acceptance test in [Outlook acceptance test](../architecture/outlook-acceptance-test.md).
+- **FR-18 Email.** Gmail, with the exit criteria of the [Milestone 5 plan](../milestones/m5-plan.md).
 - **FR-19 Read the screen of supported apps.** Answer questions from the accessibility tree of the active window, keeping on-screen facts apart from interpretation.
 
 ### Main application
@@ -102,7 +102,7 @@ The owner's targets, with what the development PC (i5-11320H, 4 cores, no GPU) c
 | Simple Windows interaction | 2 to 5 s | Not measured | UI Automation calls are fast; the model round trip dominates |
 | Application launch | 3 to 10 s | Not measured | New Outlook is a WebView2 app; first start is slow |
 | Email generation | 3 to 7 s | Not measured | |
-| Whole Outlook workflow | 10 to 25 s | Not measured | Excludes time the person spends answering questions |
+| Whole email workflow | 10 to 25 s | Not measured | Excludes time the person spends answering questions |
 
 Every task records its stage timings from the first build (speech, each model turn, each tool, launch, verification, total), and speed claims are made only from those records, measured idle and under load, repeated, with median and range.
 
@@ -124,7 +124,7 @@ Interface in British English. Speech recognition English first (the Whisper line
 
 ## 7. Acceptance tests for the first release
 
-1. **Outlook:** "Send this message to Cecilia on Outlook" with Outlook closed, two contacts called Cecilia, a rough message. Passes when EsyPilot opens Outlook, asks which Cecilia, writes a sensible subject and body without invented facts, shows the verified draft, sends only after approval, and the email arrives once.
+1. **Email:** "Send this message to Cecilia" with Gmail connected, two contacts called Cecilia, a rough message. Passes when EsyPilot asks which Cecilia, writes a sensible subject and body without invented facts, shows the verified draft, sends only after approval, and the email arrives once.
 2. **Launch:** "Open Excel" with Excel closed and with Excel already open.
 3. **Find a file:** "Find the latest invoice in my Downloads folder" with several candidates.
 4. **Interrupt:** Esc twice during a multi-step task stops it within one step, and nothing further happens.
@@ -135,7 +135,7 @@ Interface in British English. Speech recognition English first (the Whisper line
 ## 8. Later
 
 - **Local mode** (Milestone 7) and **Hybrid mode** (Milestone 8).
-- **Inbox intelligence:** needs reliable access to many messages; realistic only through Microsoft Graph or a mail API, not by scrolling the Outlook window.
+- **Inbox intelligence:** needs reliable access to many messages; realistic only through a mail service such as Gmail's, not by scrolling a window. Not part of Milestone 5.
 - **The interview-preparation workflow from the Dodo brief:** finding a CV locally works with file tools; finding the invitation in web mail and the job description on a website needs browser or mail-API access that the first release does not have. Proposed as its own milestone after Outlook works; see the [roadmap](../milestones/roadmap.md).
 - **Continuous listening** with explicit consent and a visible indicator.
 - **More characters and animation packs** for Dodo.

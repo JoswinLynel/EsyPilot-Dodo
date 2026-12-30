@@ -19,7 +19,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-013 | Default shortcut Ctrl+Alt+Space | Replaced by D-028 |
 | D-014 | Dodo is the companion; the arrow is the cursor and the fallback capsule | Accepted (owner) |
 | D-015 | House chrome; sage green only for EsyPilot's identity | Replaced by D-026 |
-| D-016 | Outlook: new Outlook through UI Automation first | **Owner** (account type, test mailbox) |
+| D-016 | Outlook: new Outlook through UI Automation first | Replaced by D-064: Gmail |
 | D-017 | No browser or web-mail automation in the first release | Accepted |
 | D-018 | No payments or purchases in the first release | Accepted (owner) |
 | D-019 | Locations | Accepted |
@@ -67,6 +67,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-061 | Voice in: `whisper-rs` and `cpal`, a short window with a check for repetition, and the microphone opened at the press | Accepted (owner agreed to the libraries and model files, 30 Dec); the rest reported with step 8 |
 | D-062 | Voice out through Windows' own voices and `waveOut`; every action waits for the agent cursor to arrive | Accepted; reported to the owner with step 9, tried by the owner 30 Dec |
 | D-063 | The graphics chip keeps drawing the windows (settles D-029) | Accepted (owner, with Milestone 4, 30 Dec) |
+| D-064 | Email through Gmail instead of Outlook (settles D-016) | Accepted (owner, 30 Dec); D-065 to D-070 are proposed in the [Milestone 5 plan](../milestones/m5-plan.md) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -375,3 +376,7 @@ Choice, agent cursor: an action is announced, the cursor glides to its control, 
 ## D-063 The graphics chip keeps drawing the windows
 
 Settles D-029. Choice: leave WebView2's drawing on the graphics chip. Measured on 30 December 2026, three runs each way: without it EsyPilot uses 42 MB less at rest and 68 MB less with a task in the panel, and the panel stays at 60 pictures per second, but scrolling the main window falls from 60 to 30 and its CPU use rises from 3.5% to 14%. Both windows share one setting, so Dodo's window cannot have it alone without a second browser process. Not measured on battery. It is one line to change; look again when the main window is reworked in Milestone 6.
+
+## D-064 Email through Gmail instead of Outlook (owner, 30 Dec 2026)
+
+Choice: Milestone 5 connects to a Gmail account through Google's official services, with the sign-in on Google's page. Outlook is on hold, and the read-only Outlook check of Milestone 2 (step 10) is no longer needed. Alternatives: new Outlook through UI Automation (D-016), which has no other way in and was never tested; the Gmail website, ruled out by D-017. Trade-off: before customers can use one shared connection, Google has to review EsyPilot.

@@ -12,13 +12,15 @@ An EsyAI product. Separate from EsyType.
 |---|---|
 | 0 Discovery and architecture | Approved |
 | 1 Desktop foundation | Approved; manual checks for Esc twice and the shortcut open |
-| 2 Windows automation foundation | Approved; Outlook spike and other items open |
+| 2 Windows automation foundation | Approved; some items open (the Outlook spike was dropped, D-064) |
 | 3 Cloud AI foundation | Approved with Gemini only; OpenAI and other items open |
 | 4 The assistant | Approved; memory, three typing checks and other items open |
-| 5 to 9 | Not started |
+| 5 Email with Gmail | Plan waits for the owner's approval |
+| 6 to 9 | Not started |
 
 ## Read this first
 
+- [Milestone 5 plan](docs/milestones/m5-plan.md): how EsyPilot will write and send email through Gmail, what it may do in the account and what it asks first.
 - [Milestone 4 plan](docs/milestones/m4-plan.md): how EsyPilot will carry out tasks, what it asks first, what is sent to Gemini and what a task may cost.
 - [Milestone 4 report](docs/milestones/m4-report.md): test results, failures included, measurements and what is still open.
 - [Milestone 3 report](docs/milestones/m3-report.md): the Gemini connection, its test results and measurements, and what is still open.

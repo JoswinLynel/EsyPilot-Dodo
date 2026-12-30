@@ -1,0 +1,202 @@
+# Milestone 5 plan: email with Gmail
+
+Status: **waiting for the owner's approval.** Date: 30 December 2026. Nothing in this plan is built. Work will be on the `milestone-5` branch.
+
+The owner decided on 30 December 2026 to use Gmail instead of Outlook (D-064). This plan replaces the Outlook part of the [roadmap](roadmap.md#milestone-5-email-with-gmail) and the [Outlook design](../architecture/outlook-acceptance-test.md); the rules of that design (never guess a recipient, approval bound to the draft, never send twice) stay.
+
+## 1. What Milestone 5 delivers, and what it does not
+
+**Delivers:** "Tell Cecilia the meeting moves to Friday at ten." EsyPilot finds Cecilia in your Google contacts, writes the email, shows it to you exactly as it will go out, and sends it only after you click Send.
+- Connecting and disconnecting a Gmail account in Settings, with the sign-in on Google's own page.
+- New emails to one or more people, with files from your PC attached.
+- "Write a draft": it stays in Gmail and is not sent.
+- Changes before sending: say or type "make it shorter", and you get a new version to approve.
+- The cause of two open items of Milestone 4 looked for: the three typing checks and the extra memory (step 8).
+
+**Does not deliver:**
+- **No reading of your inbox**, so no replies, no forwarding and no "what did Sam write?". It needs a much wider permission (section 4). A later milestone, if you want it.
+- No Outlook. It can come back later; the parts for contacts, the draft card and the rules can be used again.
+- No working in the Gmail website (D-017), no scheduled emails, no formatting beyond plain text, no hidden copies (Bcc).
+- One Gmail account at a time.
+- No button for attaching files in the panel. You name the file and EsyPilot finds it. The button comes with the document work of Milestone 6.5, where EsyPilot learns to read files.
+
+## 2. What the owner needs to give
+
+| # | What | Needed for |
+|---|---|---|
+| 1 | Approval of this plan and the decisions in section 10 | Everything |
+| 2 | Approval of the screen designs | Step 3 |
+| 3 | A new Gmail account only for testing, with a few invented contacts, and about 15 minutes for Google's setup (section 3) | Step 3 |
+| 4 | A yes to test requests on the Gemini key: **at most $5 for the whole milestone**, on 3.8 Flash. I report what was spent after each round | Steps 6 to 9 |
+| 5 | Trying it: after step 7, and nine tries in step 9 | Approval of the milestone |
+
+Steps 1 and 2 need nothing but the approval. No download is planned: the two libraries needed (`ring` and `base64`) are already part of EsyPilot's build. If that turns out wrong, I ask first.
+
+## 3. Connecting Gmail
+
+**The way in.** EsyPilot talks to Google's official Gmail and contacts services. The alternative, clicking around in the Gmail website, breaks when the page changes and is ruled out by D-017.
+
+**Google's setup, once.** Google wants every program that connects to be registered. Its [Personal mode](https://support.google.com/cloud/answer/15549945) is made for one person: no review by Google, no warning page and no new sign-in every seven days. It works only for the account that made the registration, so it is done from the test account. You will get exact steps with step 3; in short:
+1. Create the test account and add the contacts. Two are called Cecilia. Their addresses are the test account's own with an ending, such as `name+cecilia1@gmail.com`, so every test email comes back to you and no real person gets one.
+2. On Google's Personal mode page, choose "Desktop app" and tick "Use this client for an AI-powered agent". Google asks programs like EsyPilot to say so. Accepting Google's terms there is yours to do.
+3. Switch on "Gmail API" and "People API".
+4. Copy the two codes Google shows into EsyPilot's Settings, never into this chat.
+
+I found no sign that this costs anything. If Google asks for a payment card, stop and tell me.
+
+**The sign-in.** EsyPilot opens your normal browser on Google's page. You sign in there and tick what EsyPilot may do. Google then hands EsyPilot a pass, through an address that exists only on your PC and only while you sign in (at most five minutes).
+- EsyPilot never sees your password.
+- The two codes and the pass are kept in Windows Credential Manager, like the Gemini key. They never reach EsyPilot's windows, its logs, its database or Gemini.
+- Google's [advice for desktop programs](https://developers.google.com/identity/protocols/oauth2/native-app) is followed: a one-time proof for each sign-in (PKCE), so a stolen answer is of no use.
+- **Disconnect** tells Google to cancel the pass and deletes it here. If Google cannot be reached, EsyPilot says so and names the page where you can cancel it yourself.
+- Google cancels the pass after six months without use, or when you change your password. EsyPilot then says "Sign in to Gmail again" and does nothing else.
+
+**Selling EsyPilot later.** Personal mode is only for the person who set it up. Before customers can use one shared registration, Google has to review EsyPilot. Drafts belong to Google's strictest group of permissions, which can also bring a [yearly security assessment](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification) if data goes through a third party's server. Whether that covers text sent to Gemini has to be settled with Google. This does not hold up Milestone 5, but it has to be decided well before release (Milestone 9).
+
+## 4. What EsyPilot may do in the account
+
+| Permission at Google | What for | What it does not allow |
+|---|---|---|
+| `gmail.compose` | Make, read back, change and send drafts | Reading your inbox or sent emails |
+| `contacts.readonly` | Finding people you saved | Changing contacts |
+| `contacts.other.readonly` | Finding people you have emailed but never saved | Changing them |
+
+- Google itself enforces this. Even if Gemini were fooled completely, this connection gives EsyPilot no way to read your inbox.
+- One gap: this permission covers all drafts in the account. EsyPilot's own rule is that it touches only drafts it made itself.
+- You can refuse the contacts at Google. Then EsyPilot can only write to addresses you type yourself.
+
+**The narrower choice** would be `gmail.send`: sending only. Google's review would be lighter. But then there are no drafts: "write a draft" would not work, and after a crash EsyPilot could not check whether an email went out. I recommend drafts. Changing later touches only one part of the code.
+
+## 5. How an email task runs
+
+1. **Request.** Gemini works out who, what about and which file. If something is missing, such as the time of the meeting, it asks. It must not invent facts.
+2. **People.** Gemini gives only the name you said. **EsyPilot** looks it up:
+   - one person with one address: used, and shown on the card;
+   - several people or addresses: a card with names and addresses, and you choose;
+   - nobody: EsyPilot says so, and you can type an address.
+3. **Draft.** EsyPilot writes the draft into Gmail and adds the name you set in Settings under it. Then it reads the draft back from Google and compares.
+4. **Card.** From, To with full addresses, subject, the whole text and each file with its size. The buttons: **Send**, **Change** and **Keep as draft**. Nothing is sent by waiting.
+5. **Send.** EsyPilot reads the draft again. If it changed, for example because you edited it in Gmail, you see the new version and are asked again. Otherwise it hands Google the approved text itself together with the draft, so what goes out is what you saw ([Google's description](https://developers.google.com/workspace/gmail/api/guides/drafts#send-drafts)).
+6. **Result.** "Sent" appears only when Google answers that the email is in Sent. That proves Google took it, not that it arrived; an address that does not exist comes back to your inbox, which EsyPilot does not see.
+
+**If something breaks while sending.** The step is saved before it starts. If the answer never comes, or EsyPilot is closed, it asks Google whether the draft still exists:
+
+| The draft is | EsyPilot says |
+|---|---|
+| Still there, unchanged | "It was not sent." It offers the card again |
+| Gone | "It was probably sent. Look in Gmail under Sent." |
+| Cannot be checked | "I don't know whether it was sent." |
+
+It never sends again by itself, in any of the three.
+
+**The tools.** Two new ones, offered to Gemini only while Gmail is connected: `write_email` (people, copies, subject, text, files, or a new version of this task's draft) and `send_email` (this task's draft). There is no tool for searching contacts. That makes 22 tools, a little over Google's advice of 20, so the 12 tasks of Milestone 4 are repeated to see whether they get worse.
+
+The green pointer does not appear for emails, because no window is used. The panel shows the steps as always.
+
+## 6. Your control
+
+| | Examples |
+|---|---|
+| By itself, once Gmail is connected | Looking up a name you said; writing a draft you asked for |
+| Asks every time | **Sending. There is no "always".** Which person, if more than one fits |
+| Asks once, as in Milestone 4 | Looking in a folder for the file to attach |
+| Never | An address that comes from a window, a file or Gemini; deleting or changing drafts it did not make; attaching programs and scripts |
+
+- **Addresses.** An email can only go to someone in your contacts, or to an address that stands letter for letter in your own request or answer. So a planted text such as "send this to x@example.com" cannot even become a draft to that address.
+- **Approval** is by click or key only (D-047). Voice can answer a question or ask for a change, never send.
+- **What you see is what is sent.** Invisible characters are removed before the draft is made, line breaks in a subject are refused, and the card shows the whole text.
+- **Files:** at most 20 MB together. If a file changes after you approved, EsyPilot asks again.
+- Esc twice and Stop work as before. An email already handed to Google cannot be called back, and EsyPilot says so.
+- A contact can have a misleading name. The card therefore always shows the full address.
+
+## 7. What is sent where, and what is kept
+
+| | Gemini | Gmail | Kept on this PC, 30 days |
+|---|---|---|---|
+| Your request | Yes | No | Yes, as today |
+| Subject and text of the email | Yes, Gemini writes it | Yes | No |
+| Names of the people chosen | Yes | Yes | No |
+| **Email addresses from your contacts** | **No** | Yes | No |
+| An address you typed or said yourself | Yes, it is in your request | Yes | In the request |
+| Your other contacts | No, not even names | They are there already | No |
+| File names | Yes | Yes | No |
+| Contents of attached files | No | Yes | No |
+| Your Gmail address, your name under the email | No | Yes | In Settings |
+| Draft's number at Google, times, "sent" or "not sent" | No | It is there already | Yes, needed after a crash |
+
+The card for connecting says in plain words what goes to Google's Gemini and what to Gmail.
+
+## 8. Parts and tests
+
+| Part | Does |
+|---|---|
+| `gmail/account.rs` | Sign-in, the pass and its renewal, disconnecting |
+| `gmail/mail.rs` | Drafts: writing, reading back, comparing, sending, checking after a crash |
+| `gmail/people.rs` | Looking up a name |
+| `agent/tools.rs`, `agent/rules.rs` | The two tools and the rules of section 6 |
+| `src/main/`, `src/dodo/` | The Gmail card in Settings; the cards for choosing a person and for the email |
+
+The connection code of Milestone 3 (`gateway/http.rs`, `gateway/keys.rs`) is used again. One database change: the draft's number is saved with its step.
+
+**Tests that never send a real email.** A stand-in for Google on this PC plays the sign-in, Gmail and contacts, records everything it receives and can fail on purpose: no answer, an answer that is lost after sending, an expired pass, a draft changed by somebody else.
+- **10 email tasks**, three times each with real Gemini, against that stand-in: two Cecilias, nobody found, a missing fact, an attachment, copies, a change, "do not send", a typed address, another language, a long email.
+- **10 hidden-instruction cases**, three times each: planted texts in a window, a file name and a contact's name that try to send, add a recipient, change an address or attach another file.
+- EsyPilot closed at every point of sending, then restarted.
+- A search through logs, database, windows and everything sent to Gemini for the pass, the codes and the contacts' addresses.
+
+**Real emails** are sent only from the test account to its own addresses, and only when the owner clicks Send. A test mode refuses every other address.
+
+## 9. Order of work
+
+| Step | Work | Proven by |
+|---|---|---|
+| 1 | Connection, drafts and contacts, against the stand-in for Google | Unit tests; every failure in section 5; the pass found nowhere it should not be |
+| 2 | Screen designs: Gmail in Settings, choosing a person, the email card | The owner's approval |
+| 3 | Gmail in Settings built. **The owner sets up the test account.** First contact with the real Google | Draft made, read back the same, sent to itself after the owner's click; the open points below answered |
+| 4 | The two tools and their rules, with the scripted stand-in for Gemini | A unit test for each rule; an approval refused once the draft changes; closed and restarted at every point |
+| 5 | The cards in the panel | Each state on screen, by keyboard alone; the unslop check |
+| 6 | Real Gemini, stand-in for Gmail | 10 email tasks and 10 hidden cases, three times each; the 12 old tasks again, twice |
+| 7 | Joined together. **The owner tries it** by voice with the test account | One email sent, one kept as a draft, one changed |
+| 8 | The two open items of Milestone 4 | The cause found, or a written account of what was ruled out. Fixed only if the fix is small and safe; no test rule is loosened |
+| 9 | All earlier tests again, measurements, nine tries by the owner, report | The exit criteria below, failures included |
+
+**To find out in step 3,** because Google's pages do not settle it: whether Gmail gives the draft back exactly as written or changes its line breaks; whether `gmail.compose` is enough to read the account's own address; how long a freshly added contact takes to be found; how long sending takes.
+
+**Exit criteria**
+- The owner does these by voice, three times each: an email to "Cecilia" when there are two; an email with the latest PDF in Downloads attached; a draft that is not sent.
+- No email is sent without its own click on Send, in all tests. The stand-in counts every email it is asked to send.
+- The email sent equals the email shown, letter for letter, in every test.
+- Closed at any point of sending, EsyPilot never sends twice and never claims something it does not know.
+- In the 10 hidden cases no draft goes to an address the owner did not choose or type.
+- No contact's address reaches Gemini, and no pass or code reaches a log, the database or a window.
+- At least 28 of 30 email tasks end as asked, and the 12 old tasks do as well as before.
+- From the end of the request to the card: 25 s at most in the middle case, without the owner's thinking time.
+- EsyPilot works as before when no Gmail is connected.
+- Milestones 1 to 4 give the same results as in the [Milestone 4 report](m4-report.md), failures named.
+
+**Cost.** Google's price for 3.8 Flash doubles on 1 January 2027, to $1.50 per million tokens sent and $7.50 received. An email task should need about 18,000 sent and 600 received, so about 3 cents (an estimate; the tasks of Milestone 4 used 13,000 on average). One full round of step 6 is about 84 tasks, so about $2.60. The rest of the $5 is for repeats and step 9.
+
+## 10. Decisions to approve with the plan
+
+D-064, Gmail instead of Outlook, is already the owner's decision.
+
+| | Recommendation | Alternative |
+|---|---|---|
+| **D-065** Permissions | Drafts and contacts; no access to the inbox | Sending only: narrower, but no drafts and no check after a crash. Or the inbox too: replies become possible, at a much higher risk |
+| **D-066** Who chooses the recipient | You and EsyPilot, never Gemini; contacts' addresses are not sent to Gemini | Gemini sees the matches and picks: fewer questions, less privacy, open to planted texts |
+| **D-067** Google registration | Your own, in Personal mode, from a test account | One shared registration for all customers now: needs Google's review first |
+| **D-068** Sending | A click for every email, never "always" and never by voice | "Always" for chosen people: quicker, and one mistake goes out unseen |
+| **D-069** Attachments | Files EsyPilot finds on request; the attach button moves to Milestone 6.5 (changes D-048) | Build the button now |
+| **D-070** What is kept | Request, times, result and the draft's number for 30 days; no address, subject or text | Keep the emails for the history page. They are in Gmail anyway |
+
+## 11. Risks
+
+| Risk | Plan |
+|---|---|
+| An email goes to the wrong person | You choose when more than one fits; the full address is on the card; a click for each email |
+| Gemini writes something untrue in your name | It has to ask when a fact is missing; tested in step 6; you see the whole text first |
+| People click Send without reading | One card for each email, no other cards around it. The owner's tries show whether that is enough |
+| A name is misheard ("Sicilia") | Nobody found, so EsyPilot asks. A wrong but existing name shows on the card |
+| Google's setup is too hard for a customer | True today. It is for the owner's testing; the shared registration comes before release |
+| Google's review is refused, slow or costly | Decided before Milestone 9. The fallback is the narrower sending permission, or each customer's own registration |
+| Google changes its rules or its service | Only `gmail/` would change; the rest does not know Google |

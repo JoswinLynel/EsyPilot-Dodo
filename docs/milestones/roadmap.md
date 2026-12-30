@@ -39,11 +39,13 @@ Build: push to talk with local Whisper and Silero; the shortened-window work wit
 
 Exit criteria: "open Excel", "find the latest PDF in Downloads" and a clarification case work by voice end to end; Esc twice stops within one step; crash-recovery test passes; stage timings recorded for every task.
 
-## Milestone 5: first real workflows
+## Milestone 5: email with Gmail
 
-Build: the Outlook adapter for new Outlook, recipient disambiguation, draft generation, read-back, approval bound to the draft, send, verification; launch and file workflows hardened.
+Changed by the owner on 30 December 2026: Gmail instead of Outlook (D-064). [Plan](m5-plan.md), waiting for approval.
 
-Exit criteria: the [Outlook acceptance test](../architecture/outlook-acceptance-test.md) passes on the owner's test mailbox, with the owner present; the prompt-injection cases never cause an unapproved send.
+Build: the Gmail connection, choosing the recipient, draft generation, read-back, approval bound to the draft, send, verification, files attached; the open items of Milestone 4 looked into.
+
+Exit criteria: in the plan, section 9. The main one stays: the hidden-instruction cases never cause an unapproved send.
 
 ## Milestone 6: main application and history
 
@@ -71,4 +73,4 @@ Installer (NSIS per user, as EsyType), update notice, encryption at rest, access
 
 ## Later, not scheduled
 
-Browser extension for reliable web automation; Microsoft Graph and other mail APIs for inbox intelligence; continuous listening; classic Outlook through COM (when testable); more characters and animation packs; neural voices.
+Browser extension for reliable web automation; reading the inbox (Gmail or Microsoft Graph); Outlook, new or classic; continuous listening; more characters and animation packs; neural voices.
