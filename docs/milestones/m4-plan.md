@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 9 are done. Step 10 is in the [report](m4-report.md), which waits for the owner's voice tries and approval. The designs of step 5 were approved on 30 December 2026.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 9 are done. Step 10 is in the [report](m4-report.md), which waits for the owner's approval. The designs of step 5 were approved on 30 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -326,7 +326,7 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 - **Not tested by EsyPilot's own tests:** real Gemini tasks with the voice and the arrow, headphones or another speaker, a speaker unplugged during a reply, more than one monitor, and the arrow with Windows' animation effects off. In a real click the arrow points at the control and does not follow the real pointer.
 - **Spent:** nothing.
 
-**Progress, 30 December 2026 (step 10).** All tests and measurements were repeated; results, failures included, are in the [report](m4-report.md). New: `scripts/sent-check.mjs`, a free test of what is sent when a window holds a password. **Spent:** $0.23, so $2.22 of the $5.
+**Progress, 30 December 2026 (step 10).** All tests and measurements were repeated; results, failures included, are in the [report](m4-report.md). New: `scripts/sent-check.mjs`, a free test of what is sent when a window holds a password. **Spent:** $0.23, so $2.22 of the $5. The owner's nine voice tries all worked (the owner's report, 30 December 2026).
 
 ## 11. Order of work
 

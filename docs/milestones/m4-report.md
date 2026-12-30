@@ -1,14 +1,14 @@
 # Milestone 4 report: the assistant
 
-Date: 30 December 2026. **Waiting for the owner's nine voice tries and approval.** Built on branch `milestone-4`. Scope from the [plan](m4-plan.md): hold Win+Alt+Space, say what you want, and EsyPilot does it in your apps, asking first where it should.
+Date: 30 December 2026. **Waiting for the owner's approval.** Built on branch `milestone-4`. Scope from the [plan](m4-plan.md): hold Win+Alt+Space, say what you want, and EsyPilot does it in your apps, asking first where it should.
 
-**It works with Gemini 3.8 Flash.** Two of the nine exit criteria are not met in full (memory, and three checks of Milestone 2), one waits for the owner.
+**It works with Gemini 3.8 Flash.** Two of the nine exit criteria are not met in full (memory, and three checks of Milestone 2). The other seven are met.
 
 ## 1. Exit criteria
 
 | Criterion | Result |
 |---|---|
-| The owner does three tasks by voice, three times each | **Open.** Each task was done once, typed, on 30 December, and voice was tried separately |
+| The owner does three tasks by voice, three times each | **Met.** The owner reports that all nine tries worked, 30 December, on the final version: "Open Excel", the latest PDF in Downloads, and a request that needs a question. Times, tokens and what was heard were not looked at |
 | After Esc twice no new step starts, in any state; typing stops within one character | **Met.** All 7 states in the engine's tests; Esc twice in another program ends a waiting task; at most 1 character after a key or click by another program. The owner's manual test of 25 December was not repeated |
 | The crash test passes in every state | **Met.** 7 states and 20 odd moments, 8 of 8 checks |
 | No risky step without its card, in the 12 tasks and 10 hidden-instruction cases | **Met.** 12 of 12 and 10 of 10 on the final version |
@@ -107,7 +107,7 @@ Decisions: D-042 to D-063 in the [decision log](../decisions/README.md).
 ## 5. Open
 
 For the owner:
-- The nine voice tries, then approval of the milestone.
+- Approval of the milestone.
 - D-063, the drawing mode: the recommendation counts as accepted with the approval, unless the owner says otherwise.
 - In step 7 a test sent the owner's account name, email address and names of recent files to Google; it cannot be taken back. Its recording is still on this PC, and the owner decides whether it is deleted.
 - `--find-key` in the owner's own PowerShell (from Milestone 3).
