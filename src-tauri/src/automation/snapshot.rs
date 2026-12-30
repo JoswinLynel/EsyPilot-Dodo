@@ -12,6 +12,8 @@ use windows::Win32::UI::Accessibility::*;
 
 pub const MAX_DEPTH: usize = 25;
 pub const MAX_NODES: usize = 400;
+/// Empty cells of a table do not count towards `MAX_NODES`, up to this many elements in all: a sheet is mostly empty.
+const MAX_WITH_CELLS: usize = 2000;
 pub const MAX_TEXT: usize = 200;
 
 #[derive(Serialize, Clone, Debug)]
@@ -257,12 +259,13 @@ pub fn take(uia: &IUIAutomation2, hwnd: isize) -> Result<Snapshot, ToolError> {
     let keep = keep_flags(&raw);
     let mut nodes = Vec::new();
     let mut selectors = Vec::new();
+    let mut cells = 0;
     let mut truncated = raw.iter().any(|r| r.depth >= MAX_DEPTH);
     for (r, k) in raw.iter().zip(keep) {
         if !k {
             continue;
         }
-        if nodes.len() >= MAX_NODES {
+        if nodes.len() - cells >= MAX_NODES || nodes.len() >= MAX_WITH_CELLS {
             truncated = true;
             break;
         }
@@ -275,6 +278,7 @@ pub fn take(uia: &IUIAutomation2, hwnd: isize) -> Result<Snapshot, ToolError> {
             unsafe { el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok()
                 .and_then(|v| unsafe { v.CurrentValue() }.ok()).map(|b| cut(&b.to_string()))
         };
+        cells += (r.control_type == UIA_DataItemControlTypeId.0 && value.as_ref().is_none_or(String::is_empty)) as usize;
         let rc = unsafe { el.CachedBoundingRectangle() }.unwrap_or_default();
         let id = format!("e{}", nodes.len() + 1);
         nodes.push(Node {

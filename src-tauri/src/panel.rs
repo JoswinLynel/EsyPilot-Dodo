@@ -1,5 +1,7 @@
 //! The task panel in Dodo's window and the lists of permissions in Settings. The panel can answer, pause and stop a
 //! task; it cannot change a setting, a permission or the key.
+use crate::agent::quick::Quick;
+use crate::agent::tools::Desk;
 use crate::agent::{self, Said};
 use crate::automation::permits::{self, Grant};
 use crate::provider;
@@ -7,9 +9,17 @@ use crate::Shared;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Tasks can be sent: only in the test mode with scripted tasks, until real ones come (Milestone 4 plan, step 7).
-pub fn tasks_on() -> bool {
+/// As in the panel's field.
+const LONGEST: usize = 4000;
+
+/// The test mode with scripted tasks.
+pub fn scripted() -> bool {
     agent::show::FILE.get().is_some()
+}
+
+/// Whether tasks can be sent: "ready", or what is missing in Settings, "key" or "test".
+pub fn tasks(app: &AppHandle) -> &'static str {
+    if scripted() { "ready" } else { provider::ready(app) }
 }
 
 /// Tells the panel and the tray whenever the task changed. It can be called from the keyboard hook's helper thread, so
@@ -33,14 +43,20 @@ pub fn task_view() -> Option<Value> {
     agent::shown().map(|c| c.json())
 }
 
+/// Async: reading the key and preparing the connection must not hold up the windows.
 #[tauri::command]
-pub fn task_start(app: AppHandle, request: String, heard: bool) -> Result<(), String> {
+pub async fn task_start(app: AppHandle, request: String, heard: bool) -> Result<(), String> {
     let request = request.trim();
-    if !tasks_on() || request.is_empty() {
-        return Err("EsyPilot cannot do tasks yet.".into());
+    if request.is_empty() || request.chars().count() > LONGEST {
+        return Err(format!("A request can have 1 to {LONGEST} characters."));
     }
     let db = app.state::<Shared>().db.clone();
-    agent::show::start(db, request, heard).map(|_| ()).ok_or_else(|| "A task is still running, or this scripted task does not exist.".into())
+    if scripted() {
+        return agent::show::start(db, request, heard).map(|_| ()).ok_or_else(|| "A task is still running, or this scripted task does not exist.".into());
+    }
+    let brain = Quick::new(request, Box::new(provider::mind(&app, request)?));
+    let desk = Desk::new(db.clone(), provider::id(), provider::COMPANY);
+    agent::start(db, request, heard, Box::new(brain), Box::new(desk), agent::LIMITS).map(|_| ()).ok_or_else(|| "A task is still running, or EsyPilot could not save this one.".into())
 }
 
 /// `card` is the one the person saw: an answer to an earlier card counts for nothing. False: it came too late.

@@ -79,3 +79,4 @@ kbd { font: 12px/18px var(--body); padding: 1px 7px; border-radius: 7px; backgro
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+.link { padding: 0; border: 0; background: none; color: var(--moss); text-decoration: underline; text-align: left; }

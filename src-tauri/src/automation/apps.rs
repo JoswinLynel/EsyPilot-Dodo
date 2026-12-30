@@ -202,15 +202,24 @@ pub fn launch(app: &App) -> Result<Option<u32>, String> {
     })
 }
 
-/// Waits for a shown window of the app: by app id (Store apps run under a host process) or by the launched process.
+/// Waits for a shown window of the app: by app id (Store apps run under a host process) or by the launched process. An app
+/// that is open already may hand over to its running copy: then a new window of the same program, or, after 3 seconds
+/// without one, the one it has.
 pub fn wait_for_window(app: &App, pid: Option<u32>, within: Duration) -> Option<WindowInfo> {
-    let deadline = Instant::now() + within;
-    while Instant::now() < deadline {
-        let found = wins::list().into_iter().find(|w| {
-            pid == Some(w.pid) || window_app_id(wins::hwnd(w.hwnd)).is_some_and(|id| id.eq_ignore_ascii_case(&app.id))
+    let program = pid.map(|p| wins::process_info(p).0).filter(|p| !app.store && !p.is_empty() && !p.to_lowercase().ends_with("\\explorer.exe"));
+    let before: Vec<isize> = wins::list().iter().map(|w| w.hwnd).collect();
+    let start = Instant::now();
+    while start.elapsed() < within {
+        let now = wins::list();
+        // A window that was there before may be one the person is working in, so a new one gets the first chance.
+        let old_too = start.elapsed() > within / 5;
+        let found = now.iter().find(|w| {
+            pid == Some(w.pid) || (old_too || !before.contains(&w.hwnd))
+                && (window_app_id(wins::hwnd(w.hwnd)).is_some_and(|id| id.eq_ignore_ascii_case(&app.id))
+                    || program.as_ref().is_some_and(|p| wins::process_info(w.pid).0.eq_ignore_ascii_case(p)))
         });
-        if found.is_some() {
-            return found;
+        if let Some(w) = found {
+            return Some(w.clone());
         }
         std::thread::sleep(Duration::from_millis(100));
     }

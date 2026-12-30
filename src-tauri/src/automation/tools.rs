@@ -372,6 +372,14 @@ unsafe fn perform(u: &IUIAutomation2, sel: &Selector, el: &IUIAutomationElement,
                 Ok((ok, format!("has keyboard focus: {ok}"), "focus"))
             }
             Action::SetText(text) => {
+                let t = target_of(el, sel.pid);
+                if super::excel::is_cell(&t.app, t.role, &t.name) {
+                    let got = super::excel::enter(wins::hwnd(sel.hwnd), &t.name, &text)?;
+                    return Ok((got == text, got, "Excel's own sheet"));
+                }
+                if t.app.eq_ignore_ascii_case("excel.exe") && t.automation_id == "FormulaBar" {
+                    return Err(ToolError::Failed("Excel does not enter what is set here. Set the text of the cell itself.".into()));
+                }
                 let v: IUIAutomationValuePattern = el.GetCurrentPatternAs(UIA_ValuePatternId)
                     .map_err(|_| ToolError::Failed("this control has no value to set; the keyboard fallback is needed".into()))?;
                 if v.CurrentIsReadOnly().is_ok_and(|b| b.as_bool()) {

@@ -177,11 +177,12 @@ pub fn open(permits: &Permits, path: &Path, within: Duration) -> Result<Option<w
     let file = path.to_path_buf();
     super::apps::sta(move || unsafe {
         use windows::core::{HSTRING, PCWSTR};
-        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
+        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
         let f = HSTRING::from(file.as_os_str());
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_FLAG_NO_UI,
+            // Some apps, Excel among them, are told the file after the call; this thread ends at once, so Windows must wait.
+            fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
             lpVerb: windows::core::w!("open"),
             lpFile: PCWSTR(f.as_ptr()),
             nShow: windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0,

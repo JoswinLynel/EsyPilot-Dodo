@@ -1,6 +1,7 @@
 // Drives the AI provider card in the real app with the keyboard alone, through every state, against a stand-in for
 // Google on this PC, and searches everything the app wrote or sent to its windows for the key. The key is invented and
-// the replies are hand-written: this checks EsyPilot's side and says nothing about Gemini itself.
+// the replies are hand-written: this checks EsyPilot's side and says nothing about Gemini itself. It also does two typed
+// tasks in the real Calculator, from the panel to the answer, if Calculator is installed and closed, and closes it.
 //   node scripts/provider-check.mjs <EsyPilot.exe> <empty output folder>
 import { createServer } from "node:http";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -28,6 +29,19 @@ const step = (index, s, deltas) => [{ event_type: "step.start", index, step: s }
 const done = (status, cached = 0) => ({ event_type: "interaction.completed", interaction: { status, usage: { total_input_tokens: 210, total_output_tokens: 12, total_thought_tokens: 30, total_cached_tokens: cached } } });
 const models = ["gemini-3.8-flash|Gemini 3.8 Flash", "gemini-helium|Gemini Helium", "gemini-4-neon|Gemini Neon", "gemini-3.5-flash-lite|Gemini 3.5 Flash-Lite", "gemini-nano-banana-3|Pictures"]
   .map((m) => m.split("|")).map(([id, displayName]) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ["generateContent"] }));
+// A task as Gemini could do it: each reply is made from what the tools returned. Every request it brought is kept.
+const sent = [];
+const control = (text, name) => text.match(new RegExp(`(\\d+e\\d+) button "${name}"`))?.[1] ?? "none";
+let look = "";
+const script = [
+  () => [["update_plan", { steps: ["Open Calculator", "Work it out"] }], ["find_apps", { name: "Calculator" }], ["list_windows", {}]],
+  (t) => [["open_app", { app: t.match(/(a\d+) Calculator/)?.[1] ?? "none" }]],
+  (t) => [["inspect_window", { window: t.match(/Its window is (w\d+)/)?.[1] ?? "none" }]],
+  (t) => { look = t; return [["press_button", { control: control(t, "Six"), expect: "6" }], ["press_button", { control: control(t, "Multiply by"), expect: "6" }], ["press_button", { control: control(t, "Seven"), expect: "7" }], ["press_button", { control: control(t, "Equals"), expect: "42" }]]; },
+  () => [["finish", { summary: "The display shows 42.", seen: null, done: true }]],
+];
+const act = (calls) => sse([...step(0, { type: "thought" }, [{ type: "thought_signature", signature: "sig" }]),
+  ...calls.flatMap(([name, args], i) => step(i + 1, { type: "function_call", id: `t${sent.length}-${i}`, name, arguments: {} }, [{ type: "arguments_delta", arguments: JSON.stringify(args) }])), done("requires_action")]);
 const server = createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));
@@ -42,6 +56,12 @@ const server = createServer((req, res) => {
     if (mode === "nocredit") return fail(402, { code: "payment_required" });
     if (mode === "account") return fail(403, { code: "permission_denied" });
     await sleep(500);
+    if (JSON.parse(body).tools?.length === 20) {
+      const turn = JSON.parse(body).input.filter((s) => s.type === "thought").length, last = JSON.parse(body).input.filter((s) => s.type === "function_result").map((s) => s.result[0].text).join("\n");
+      sent.push(body);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      return res.end(act((script[turn] ?? script.at(-1))(last)));
+    }
     const input = JSON.parse(body).input, result = input.find((s) => s.type === "function_result");
     res.writeHead(200, { "content-type": "text/event-stream" });
     const says = (text) => sse([...step(0, { type: "model_output" }, [{ type: "text", text }]), done("completed")]);
@@ -81,7 +101,72 @@ async function attach(page) {
   throw new Error(`no ${page} window`);
 }
 
-let app = start(), w, heard = "";
+let app = start(), w, d, heard = "";
+// The panel in Dodo's window.
+const panel = () => d.js("document.querySelector('.panel')?.innerText ?? ''");
+const shows = async (what, ms = 12000) => { const end = Date.now() + ms; let t; do { t = await panel(); if (t.includes(what)) return true; await sleep(60); } while (Date.now() < end); console.log(`waited in the panel for "${what}", saw:\n${t}`); return false; };
+const openPanel = async () => { await d.js(`window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "dodo://open-panel", payload: null })`); await sleep(500); };
+const type = async (request) => {
+  await d.js("document.querySelector('.type input').focus(), document.querySelector('.type input').select()");
+  await d.send("Input.insertText", { text: request });
+  await d.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await d.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+};
+const click = async (label) => { await sleep(600); await d.js(`[...document.querySelectorAll('.panel button')].find((b) => b.innerText.trim() === ${JSON.stringify(label)}).click()`); };
+const shot = async (name) => {
+  await sleep(250);
+  await d.send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 255, g: 255, b: 255, a: 1 } });
+  writeFileSync(join(out, `${name}.png`), Buffer.from((await d.send("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  pictures.push(name);
+};
+const refuses = (what, words) => d.js(`window.__TAURI_INTERNALS__.invoke('task_start', { request: ${JSON.stringify(what)}, heard: false }).then(() => 'started', String)`).then((r) => r.includes(words));
+const ps = (command) => execFileSync("powershell", ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim();
+const calculators = () => ps("@(Get-Process CalculatorApp -ErrorAction SilentlyContinue).Id -join ' '");
+async function tasks() {
+  if (calculators() || ps("@(Get-AppxPackage Microsoft.WindowsCalculator).Count") === "0") return check("tasks in Calculator (not run: it is open or not installed)", true);
+  await openPanel();
+  check("panel: a task can be typed", !(await panel()).includes("Open Settings"));
+  let before = seen.length;
+  await type("Open Calculator");
+  check("open an app: done", await shows("Calculator is open."));
+  check("open an app: nothing was sent to the provider", seen.length === before && !!calculators(), `${seen.length - before} requests`);
+  await shot("task-open");
+  ps("Get-Process CalculatorApp | Stop-Process"); // it was closed before this check
+  await sleep(1500);
+  await type("What is 6 times 7? Use Calculator.");
+  check("the first use of an app asks", await shows("Don’t allow", 25000) && (await panel()).includes("Google"), await panel());
+  await shot("task-permission");
+  check("one task at a time", await refuses("Another one", "still running"));
+  const busy = await w.js("Promise.all([['provider_test', {}], ['provider_remove_key', {}], ['provider_set_model', { model: 'gemini-helium' }]].map(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a).then(() => 'ALLOWED', String))).then((r) => r.join(' | '))");
+  check("key and model stay as they are during a task", busy.split("Stop it first").length === 4, busy);
+  const elsewhere = ps("[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-Process | Where-Object { $_.MainWindowTitle.Length -gt 5 }).MainWindowTitle -join \"`n\"").split("\n").map((t) => t.trim()).filter((t) => t && !/^(Calculator|EsyPilot|Settings)$/i.test(t));
+  await click("For this task");
+  check("the task is done in the real app", await shows("The display shows 42.", 25000), await panel());
+  await shot("task-done");
+  const bodies = sent.map((b) => JSON.parse(b)), all = sent.join("\n");
+  check("sent: 3.8 Flash, low, not to be stored", bodies.length === 5 && bodies.every((b) => b.model === "gemini-3.8-flash" && b.store === false && b.generation_config.thinking_level === "low"), `${bodies.length} requests`);
+  check("sent: what the app shows, once it was allowed", !sent[2].includes('\\"Seven\\"') && sent[3].includes('\\"Seven\\"'));
+  // Some windows are called just like their app, and the names of open apps are sent. A title would stand in quotes.
+  const open = bodies[1].input.filter((s) => s.type === "function_result").at(-1).result[0].text.split("\n").filter((l) => /^w\d+ /.test(l));
+  const rest = open.reduce((s, l) => s.replaceAll(JSON.stringify(l).slice(1, -1), ""), all);
+  const leaked = elsewhere.filter((t) => rest.includes(JSON.stringify(t).slice(1, -1))).length;
+  check("sent: no other window's title", elsewhere.length > 0 && open.length > 1 && !leaked && !open.some((l) => l.includes('"')), `${leaked} of ${elsewhere.length} titles; listed: ${open.join(" / ")}`);
+  mode = "slow";
+  await type("Wait for the provider");
+  await shows("Working", 3000);
+  await sleep(800);
+  await click("Stop");
+  check("Stop ends a request under way", await shows("Stopped", 2000));
+  mode = "nocredit";
+  await type("Work without credits");
+  check("no credits: said in the panel, with a way on", await shows("Your Gemini credits have run out.") && await shows("Add credits", 100));
+  await shot("task-no-credit");
+  mode = "badkey";
+  await type("Work with a key that is no longer accepted");
+  check("a refused key: said in the panel", await shows("Google does not accept this key any more."), await panel());
+  mode = "ok";
+  ps("Get-Process CalculatorApp -ErrorAction SilentlyContinue | Stop-Process");
+}
 // Everything the core sends to the window: answers to commands, and events.
 const listenIn = `(() => { window.__heard = []; const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); r.clone().text().then((t) => window.__heard.push(t)); return r; };
   const t = window.__TAURI_INTERNALS__; return t.invoke("plugin:event|listen", { event: "provider", target: { kind: "Any" }, handler: t.transformCallback((e) => window.__heard.push(JSON.stringify(e))) }).then(() => true); })()`;
@@ -130,6 +215,10 @@ try {
   await connect();
   await picture("home-first");
   check("home says what to do first", await until("Set up AI to get started", 100));
+  d = await attach("dodo");
+  await openPanel();
+  check("panel without a key: says so and does nothing", await shows("EsyPilot needs a Gemini key", 2000) && await refuses("Open Calculator", "Finish the AI setup"));
+  await shot("panel-no-key");
   check("sidebar opens the card by keyboard", await tabTo("Set up AI") && (await press("Enter"), await until("No key yet")) && (await at()) === "ai", await at());
   await picture("first");
 
@@ -178,6 +267,7 @@ try {
   check("focus is on Test connection", (await at()) === "ai-test", await at());
   check("3.8 Flash is chosen, and models for pictures are left out", await w.js("(() => { const s = document.getElementById('ai-model'); return s.value === 'gemini-3.8-flash' && s.options[0].text === 'Gemini 3.8 Flash (recommended)' && s.options.length === 4; })()"));
   check("sidebar: finish", await until("Finish AI setup", 100));
+  check("panel: follows at once", await shows("Finish the AI setup before you send a task.", 1000) && await refuses("Open Calculator", "Finish the AI setup"));
   await picture("model");
 
   mode = "notool";
@@ -231,8 +321,12 @@ try {
   await press("Enter");
   check("and the next one adds to it", await until("In use. Key saved ") && await until("1,260 tokens sent (160 of them reused at a lower price), 252 received", 1000));
   await w.js("[...document.querySelectorAll('.nav')].find((n) => n.innerText === 'Home').click()");
-  check("home when ready", await until("Tasks come in the next version", 1000));
+  check("home when ready", await until("Type a task", 1000));
   await picture("home-ready");
+  await d.js("window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'dodo://close-panel', payload: null })");
+  await w.js("document.querySelector('button.ask').click()");
+  check("the box on Home opens the panel", await shows("Nothing running", 2000));
+  await tasks();
   await w.js("document.querySelector('.side-status').click()");
   await until("Google Gemini");
   for (let i = 0; i < 40 && (await at()) !== "ai"; i++) await sleep(50);
@@ -319,7 +413,7 @@ try {
   const commands = { provider_state: {}, provider_save_key: { key: "x" }, provider_remove_key: {}, provider_set_model: { model: "x" }, provider_test: {}, provider_stop: {}, provider_page: { page: "x" } };
   const refused = await dodo.js(`Promise.all(Object.entries(${JSON.stringify(commands)}).map(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a).then(() => c + " ALLOWED", (e) => String(e)))).then((r) => r.join(" | "))`);
   check("Dodo's window can use none of it", refused.split("not allowed").length === 8, refused.slice(0, 160));
-  check("the normal app starts no task", (await dodo.js("window.__TAURI_INTERNALS__.invoke('task_start', { request: 'Read my timesheet', heard: false }).then(() => 'started', String)")).includes("cannot do tasks yet"));
+  check("no task without a key", (await dodo.js("window.__TAURI_INTERNALS__.invoke('task_start', { request: 'Read my timesheet', heard: false }).then(() => 'started', String)")).includes("Finish the AI setup"));
   check("only the main window's own page list opens", (await w.js("window.__TAURI_INTERNALS__.invoke('provider_page', { page: 'https://example.com' }).then(() => 'opened', String)")).includes("does not know"));
   await collect();
 } catch (e) {

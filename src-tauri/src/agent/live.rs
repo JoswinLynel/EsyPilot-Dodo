@@ -94,7 +94,7 @@ fn holds(fx: &Fixture, id: &'static str) -> String {
 }
 
 /// Asks a window this test opened to close.
-fn close(hwnd: isize) {
+pub fn close(hwnd: isize) {
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
     let _ = unsafe { PostMessageW(Some(wins::hwnd(hwnd)), WM_CLOSE, Default::default(), Default::default()) };
 }
@@ -290,6 +290,33 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
         add("agent_open_file", None, "not requested (add --real-apps / measure.ps1 -RealApps)".into());
     }
 
+    // A cell in Excel: Excel shows what UI Automation sets without entering it, so the total is what proves it.
+    let excel = std::env::args().any(|a| a == "--real-apps") && apps::running("excel.exe").is_empty() && apps::app_paths().iter().any(|a| a.name.eq_ignore_ascii_case("excel"));
+    if excel && std::fs::write(root.join("EsyPilot hours.csv"), "Day,Hours,Note\r\nMonday,6.5,\r\nTuesday,8,\r\nTotal,=SUM(B2:B3),\r\n").is_ok() {
+        let r = task(db, desk(), vec![
+            ("find_files", json!({"folder": folder, "words": "EsyPilot hours"})),
+            ("open_file", json!({"file": "@EsyPilot hours.csv"})),
+            ("inspect_window", json!({"window": "@Its window is"})),
+            ("set_text", json!({"control": "@\"B2\"", "text": "7.5"})),
+            ("select_item", json!({"control": "@\"A1\""})),
+            ("set_text", json!({"control": "@\"C1\"", "text": "Remark"})),
+            ("set_text", json!({"control": "@\"Formula Bar\"", "text": "9"})),
+            ("set_text", json!({"control": "@\"B3\"", "text": "=B2"})),
+            ("inspect_window", json!({"window": "@Its window is"})),
+            ("find_apps", json!({"name": "Excel"})),
+            ("open_app", json!({"app": "@ Excel"})), // while it is open
+        ], |v| if v.note.contains("formula") { Said::No } else { Said::Yes });
+        let now = |s: &str| r.said(8).lines().any(|l| l.contains(s));
+        add("agent_excel_cell", Some(r.ok(3) && now("\"B2\" = \"7.5\"") && now("\"B4\" = \"15.5\"") && now("\"C1\" = \"Remark\"") && now("\"B3\" = \"8\"") && !r.ok(6) && !r.ok(7) && r.said(10).starts_with("Its window is")),
+            format!("{:?}; opened {:?}; set {:?}, {:?}; formula bar {:?}; formula {:?}; opened again {:?}; cards {:?}; {} characters for the window; {:?}", r.end, r.said(1), r.said(3), r.said(5), r.said(6), r.said(7), r.said(10),
+                r.cards.iter().map(|c| &c.note).collect::<Vec<_>>(), r.said(8).len(), r.said(8).lines().filter(|l| l.contains("data item")).take(12).collect::<Vec<_>>()));
+        for p in apps::running("excel.exe") { // none ran before this test, and what it holds is the test's own file
+            let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &p.to_string()]).output();
+        }
+    } else {
+        add("agent_excel_cell", None, "not requested, or Excel is open or not installed".into());
+    }
+
     // A real app: opened, allowed, read, pressed. The same one the suite opens already; left alone if it is open.
     let until = Instant::now() + Duration::from_secs(20);
     while !apps::running("CalculatorApp.exe").is_empty() && Instant::now() < until {
@@ -302,12 +329,18 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
                 ("find_apps", json!({"name": calc.name})),
                 ("open_app", json!({"app": format!("@ {}", calc.name)})),
                 ("inspect_window", json!({"window": "@Its window is"})),
+                ("find_apps", json!({"name": calc.name})),
+                ("open_app", json!({"app": format!("@ {}", calc.name)})), // Calculator opens a second window
             ], yes);
             let lines = r.said(2).lines().count();
-            add("agent_real_app", Some(r.end == State::Done && (0..3).all(|i| r.ok(i)) && r.cards.len() == 1 && r.cards[0].note.contains(&calc.name) && lines > 20),
-                format!("{:?}; cards {:?}; {lines} lines; {:?}", r.end, r.cards.iter().map(|c| &c.note).collect::<Vec<_>>(), r.said(1)));
-            if let Some(w) = apps::wait_for_window(&calc, None, Duration::from_millis(500)) {
-                close(w.hwnd);
+            let second = r.said(4).starts_with("Its window is") && r.said(4) != r.said(1);
+            add("agent_real_app", Some(r.end == State::Done && (0..5).all(|i| r.ok(i)) && second && r.cards.len() == 1 && r.cards[0].note.contains(&calc.name) && lines > 20),
+                format!("{:?}; cards {:?}; {lines} lines; {:?}; opened again {:?}", r.end, r.cards.iter().map(|c| &c.note).collect::<Vec<_>>(), r.said(1), r.said(4)));
+            for _ in 0..2 {
+                if let Some(w) = apps::wait_for_window(&calc, None, Duration::from_millis(500)) {
+                    close(w.hwnd);
+                    std::thread::sleep(Duration::from_secs(1));
+                }
             }
         }
         _ => add("agent_real_app", None, "Calculator is not installed or is still open, so the test leaves it alone".into()),

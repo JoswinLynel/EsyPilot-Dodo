@@ -1,5 +1,6 @@
 //! The AI provider card's side of the core: saving a key, choosing a model, the connection test. The key itself passes
 //! through `save_key` once, on its way in; a window can never read it back (D-041).
+use crate::agent::mind::Mind;
 use crate::gateway::check::{self, Step};
 use crate::gateway::keys::{self, Secret};
 use crate::gateway::{Error, Kind, Model, Provider, Service, Usage};
@@ -11,6 +12,8 @@ use tokio::sync::watch;
 
 /// The one provider offered so far. OpenAI joins when there is a key to test it with (D-040).
 const SERVICE: Service = Service::Gemini;
+/// Who that sends the person's text to, as the cards say it.
+pub const COMPANY: &str = "Google";
 
 /// The provider in use, as permissions are kept for it.
 pub fn id() -> &'static str {
@@ -139,12 +142,39 @@ pub fn month(db: &Connection, day: &str) -> rusqlite::Result<Month> {
 /// Every request made through it is counted, however it ends.
 /// shortcut: one cut off by EsyPilot itself closing is not, add a row when it starts if that proves common.
 fn connect(app: &AppHandle, address: &str, key: Secret) -> Result<Provider, Error> {
+    Provider::new(SERVICE, address, key, counter(app))
+}
+
+fn counter(app: &AppHandle) -> impl Fn(&str, Usage) + Send + Sync + 'static {
     let app = app.clone();
-    Provider::new(SERVICE, address, key, move |model, u| {
+    move |model, u| {
         if let Err(e) = count(&app.state::<Shared>().db.lock().unwrap(), &logs::today(), model, u) {
             warn!("tokens could not be counted: {e}");
         }
-    })
+    }
+}
+
+/// Whether tasks can be sent: "ready", or what is missing, "key" or "test".
+pub fn ready(app: &AppHandle) -> &'static str {
+    match &app.state::<Shared>().provider.lock().unwrap().row {
+        None => "key",
+        Some(r) if !r.ready => "test",
+        Some(_) => "ready",
+    }
+}
+
+/// The chosen model for one task, with the person's key.
+pub fn mind(app: &AppHandle, request: &str) -> Result<Mind, String> {
+    let model = app.state::<Shared>().provider.lock().unwrap().row.as_ref().filter(|r| r.ready).map(|r| r.model.clone()).ok_or("Finish the AI setup in Settings first.")?;
+    let at = address();
+    let key = keys::load(SERVICE.id(), &at).map_err(|e| {
+        warn!("Windows Credential Manager could not be read ({})", e.code());
+        "Windows could not read the key. Try again."
+    })?;
+    let key = key.ok_or("The key is no longer in Windows Credential Manager. Add it again in Settings.")?;
+    // Low is measured on this model only (D-057); others keep their own setting.
+    let effort = (model == RECOMMENDED).then_some("low");
+    Mind::new(SERVICE, &at, key, &model, effort, request, counter(app)).map_err(|e| e.to_string())
 }
 
 /// Google's address, or a test server on this PC. That needs a run with its own data folder, whose keys are apart from
@@ -178,6 +208,7 @@ fn view(app: &AppHandle) -> View {
 fn show(app: &AppHandle) -> View {
     let v = view(app);
     let _ = app.emit_to("main", "provider", &v);
+    let _ = app.emit_to("dodo", "settings", crate::app_state_of(app)); // whether the panel can send tasks
     v
 }
 
@@ -198,6 +229,9 @@ struct Busy<'a>(&'a AppHandle);
 
 impl<'a> Busy<'a> {
     fn start(app: &'a AppHandle, what: &'static str) -> Result<(Self, watch::Receiver<bool>), String> {
+        if crate::agent::running() {
+            return Err("A task is using the key and the model. Stop it first, or wait until it has ended.".into());
+        }
         let s = app.state::<Shared>();
         let mut live = s.provider.lock().unwrap();
         if live.busy.is_some() {

@@ -3,11 +3,12 @@
 //! obeys Stop, Pause and the person's answers. It knows neither the provider (`mind`) nor the automation (`tools`).
 //! Until step 7 only test modes start a task (D-030).
 mod live;
-mod mind;
+pub mod mind;
+pub mod quick;
 mod rules;
 pub mod show;
 pub mod standin;
-mod tools;
+pub mod tools;
 pub mod trial;
 pub use live::{behind as behind_test, run as tools_test};
 #[cfg(test)]

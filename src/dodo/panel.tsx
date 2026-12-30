@@ -96,7 +96,7 @@ function Steps({ marks, keep }: { marks: Mark[]; keep: number }) {
   );
 }
 
-/** A text field with Send. `off`: why nothing can be sent yet. */
+/** A text field with Send. `off`: why nothing can be sent yet; Settings is where to change that. */
 function Type({ label, start = "", send, off, take }: { label: string; start?: string; send: (text: string) => Promise<unknown>; off?: string; take: () => void }) {
   const [text, setText] = useState(start);
   const [wrong, setWrong] = useState("");
@@ -110,7 +110,7 @@ function Type({ label, start = "", send, off, take }: { label: string; start?: s
         <input data-field value={text} placeholder={label} aria-label={label} maxLength={4000} onPointerDown={take} onChange={(e) => { setText(e.target.value); setWrong(""); }} />
         <button className="p-send" aria-label="Send" disabled={!!off || !text.trim()}><Svg d="M12 19V5M6 11l6-6 6 6" /></button>
       </form>
-      {(off || wrong) && <p className="small type-note" role={wrong ? "alert" : undefined}>{wrong || off}</p>}
+      {(off || wrong) && <p className="small type-note" role={wrong ? "alert" : undefined}>{wrong || off}{off && !wrong && <> <button type="button" className="link" onClick={() => panelOpen("key")}>Open Settings</button></>}</p>}
     </>
   );
 }
@@ -269,7 +269,7 @@ export function Panel({ state, task, read, mood, keys, onHide, take }: { state: 
         : beginning ? <div className="p-foot"><button className="btn" onClick={() => { setAgain(true); taskStop(); }}>Stop and change the words</button></div>
         : live ? <div className="p-foot small">You can also press <kbd>Esc</kbd> twice to stop.</div>
         : <Type key={field} label={task && !back ? "Type another task" : "Type a task"} start={back ? task!.request : ""} send={send} take={take}
-            off={state.tasks ? undefined : "EsyPilot cannot do tasks yet. They come in the next version."} />}
+            off={state.tasks === "key" ? "EsyPilot needs a Gemini key before it can do tasks." : state.tasks === "test" ? "Finish the AI setup before you send a task." : undefined} />}
     </section>
   );
 }

@@ -206,7 +206,7 @@ try {
   await until("All photos are renamed.");
 
   await ask("Keep my shopping list as a note");
-  await until("Not confirmed");
+  await until("so check it in the app");
   await said("18-unsure", "The list is in Notepad, and EsyPilot pressed Save.", "EsyPilot could not see that the last step worked, so check it in the app.", "Press Save in Notepad");
   await picture("18-unsure");
   const LAST = "Fill in last month’s hours";

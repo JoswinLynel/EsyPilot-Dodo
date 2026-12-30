@@ -3,7 +3,7 @@
 //! permission for each app, a card for buttons without a name, and Stop.
 use crate::automation::apps::App;
 use crate::automation::tools::{classify, Kind, Risk, Seen, Target};
-use crate::automation::{files, input};
+use crate::automation::{excel, files, input};
 use std::path::Path;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -228,6 +228,10 @@ fn no_text(seen: &Seen, text: &str) -> Option<Rule> {
 pub fn set_text(seen: &Seen, text: &str, ours: Option<&str>) -> Rule {
     if let Some(r) = no_text(seen, text) {
         return r;
+    }
+    let first = text.trim_start().chars().next().unwrap_or(' ');
+    if excel::is_cell(&seen.target.app, seen.target.role, &seen.target.name) && (matches!(first, '=' | '@') || (matches!(first, '+' | '-') && text.contains(char::is_alphabetic))) {
+        return Ask("It enters a formula, which can also fetch something from elsewhere.");
     }
     // Choosing another item loses nothing, as with radio buttons.
     let chooses = seen.choice && label(text) == Go;

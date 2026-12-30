@@ -39,7 +39,7 @@ pub fn tools() -> Vec<Tool> {
         tool("open_app", "Opens an app and gives its window.", json!({"app": text("Id from find_apps, such as a1")}), &[]),
         tool("list_windows", "Lists the open windows. Titles show only for apps the person has allowed.", json!({}), &[]),
         tool("bring_forward", "Brings a window to the front. Only type_text, press_keys and click_at need that, and they do it themselves.", json!({"window": window()}), &[]),
-        tool("inspect_window", "Lists the controls of a window with their ids. Do this before using a window, and again only when you need controls that were not there before.", json!({"window": window()}), &[]),
+        tool("inspect_window", "Lists the controls of a window with their ids. Do this before using a window, and again only when you need controls that were not there before. Ids count up by one, so in \"3e5 to 3e8 data items \"B2\" to \"E2\", empty\" the cell C2 is 3e6.", json!({"window": window()}), &[]),
         tool("read_text", "Reads the whole text of one control.", json!({"control": control()}), &[]),
         tool("set_text", "Sets the whole text of a field, or chooses an item in a combo box by its name. Works in the background. Prefer it to type_text.", json!({"control": control(), "text": text("The field's new text, or the item")}), &[]),
         tool("press_button", "Presses a button or link. Works in the background.", json!({"control": control(), "expect": text(EXPECT)}), &[]),
@@ -117,6 +117,8 @@ pub struct Desk {
     /// How many windows have been looked at; the latest look at each is kept, with its number.
     looked: usize,
     looks: Vec<(usize, Snapshot)>,
+    /// The window opened last, and when: apps show their window before what is in it.
+    opened: Option<(isize, Instant)>,
     /// What EsyPilot itself wrote, by control: it may replace that without asking.
     ours: HashMap<(isize, Vec<i32>), String>,
     /// Marks text from windows and files. Different for every task, so that such a text cannot close its own mark.
@@ -132,7 +134,7 @@ impl Desk {
         use std::hash::{BuildHasher, RandomState};
         let permits = Permits::load(&db.lock().unwrap(), provider);
         Desk {
-            db, provider, sent_to, permits, once: Permits::default(), place: String::new(), installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], ours: HashMap::new(),
+            db, provider, sent_to, permits, once: Permits::default(), place: String::new(), installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], opened: None, ours: HashMap::new(),
             mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None,
         }
     }
@@ -320,7 +322,7 @@ impl Desk {
                 Ok(match check {
                     Check::Ask(card) => {
                         let new = (!t.is_empty()).then(|| ("New".to_string(), cut(t, LONGEST)));
-                        Check::Ask(Card { holds: [("Now".to_string(), cut(&now.take(), LONGEST))].into_iter().chain(new).collect(), why: format!("In {app}."), ..card })
+                        Check::Ask(Card { holds: [("Now".to_string(), cut(&now.take(), LONGEST))].into_iter().chain(new).collect(), why: if card.why.contains("formula") { card.why } else { format!("In {app}.") }, ..card })
                     }
                     other => other,
                 })
@@ -493,6 +495,7 @@ impl Desk {
                     return Ok(Outcome::Done { short: "Started, but no window appeared.".into(), content: "It was started, but no window appeared within 15 seconds.".into(), verified: Some(false) });
                 };
                 apps::focus_window(wins::hwnd(w.hwnd)); // where Windows refuses, the window is open all the same
+                self.opened = Some((w.hwnd, Instant::now()));
                 let id = self.window_id(Win { hwnd: w.hwnd, pid: w.pid });
                 Ok(Outcome::Done { short: "Opened.".into(), content: format!("Its window is {id}."), verified: Some(true) })
             }
@@ -514,9 +517,21 @@ impl Desk {
             Step::Forward(_) => Ok(Outcome::Done { short: "In front.".into(), content: "It is in front.".into(), verified: Some(true) }),
             Step::Inspect(w) => {
                 controls::app_allowed(&self.permits, w.hwnd)?;
-                let s = Self::take(w.hwnd)?;
+                let mut s = Self::take(w.hwnd)?;
+                if let Some((_, since)) = self.opened.take_if(|(h, _)| *h == w.hwnd) {
+                    // Until nothing more comes, for at least 1.5 s and at most 5 s after it opened.
+                    while since.elapsed() < Duration::from_secs(5) {
+                        std::thread::sleep(Duration::from_millis(300));
+                        let again = Self::take(w.hwnd)?;
+                        let same = again.nodes.len() == s.nodes.len();
+                        s = again;
+                        if same && since.elapsed() > Duration::from_millis(1500) {
+                            break;
+                        }
+                    }
+                }
                 self.looked += 1;
-                let mut text: Vec<String> = s.nodes.iter().map(|n| line(self.looked, n)).collect();
+                let mut text = lines(self.looked, &s.nodes);
                 if s.truncated {
                     text.push("(more controls did not fit)".into());
                 }
@@ -583,6 +598,7 @@ impl Desk {
                 // Many apps show the file in a window they already have.
                 let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
                 let w = new.or_else(|| wins::list().into_iter().find(|w| w.title.to_lowercase().contains(&stem)));
+                self.opened = w.as_ref().map(|w| (w.hwnd, Instant::now()));
                 let content = match &w {
                     Some(w) => format!("Its window is {}.", self.window_id(Win { hwnd: w.hwnd, pid: w.pid })),
                     None => "Windows opened it, but no window for it appeared.".into(),
@@ -714,6 +730,15 @@ fn held(holds: Vec<(String, String)>) -> Card {
 /// A field about passwords or cards whose value is never shown to the model.
 fn hidden(n: &Node) -> bool {
     n.password || rules::secret(&n.name) || rules::secret(&n.automation_id)
+}
+
+/// One line for each control. Empty cells next to each other share one: a sheet is mostly empty, and every line is paid for.
+fn lines(look: usize, nodes: &[Node]) -> Vec<String> {
+    let plain = |n: &Node| n.role == "data item" && !n.name.is_empty() && n.value.as_ref().is_none_or(String::is_empty) && n.enabled && !n.focused && !n.offscreen && n.state != Some("selected");
+    nodes.chunk_by(|a, b| plain(a) && plain(b)).flat_map(|run| match run {
+        [first, _, .., last] => vec![format!("{look}{} to {look}{} data items \"{}\" to \"{}\", empty", first.id, last.id, first.name, last.name)],
+        few => few.iter().map(|n| line(look, n)).collect(),
+    }).collect()
 }
 
 fn line(look: usize, n: &Node) -> String {
@@ -922,6 +947,9 @@ mod tests {
             focused: true, password: false, patterns: vec![], value: Some(value.into()), state: None };
         assert_eq!(line(3, &n("Name", "Ada")), "3e4 edit \"Name\" = \"Ada\" (focused)");
         assert!(!line(3, &n("Card number", "4242")).contains("4242"));
+        let cells: Vec<Node> = [("A1", "Day"), ("B1", ""), ("C1", ""), ("D1", ""), ("A2", "Monday"), ("B2", ""), ("C2", "")].iter().enumerate()
+            .map(|(i, (name, value))| Node { id: format!("e{}", i + 1), role: "data item", focused: false, ..n(name, value) }).collect();
+        assert_eq!(lines(1, &cells), ["1e1 data item \"A1\" = \"Day\"", "1e2 to 1e4 data items \"B1\" to \"D1\", empty", "1e5 data item \"A2\" = \"Monday\"", "1e6 data item \"B2\"", "1e7 data item \"C2\""]);
         assert_eq!(in_window(&[("PIN".into(), "1234".into()), ("To".into(), "dana".into()), ("Cc".into(), String::new())]), [("To".to_string(), "dana".to_string())]);
     }
 

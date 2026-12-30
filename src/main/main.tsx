@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import "../styles/pilot.css";
 import "./main.css";
 import { appState, cursorDemo, onEsc, permitsList, permitsRemove, providerState, saveSettings, settingNames, taskStop, type AppState, type Grant, type Provider, type Settings, type Tone } from "../shared/api";
@@ -245,23 +245,21 @@ function App() {
                   <h2>Ask once. See every step.</h2>
                   <p>EsyPilot works in your apps while you watch, and asks before anything that can’t be undone.</p>
                 </div>
-                <div className="ask glass">
-                  {provider?.ready ? (
-                    <>
-                      <span className="ask-text">Tasks come in the next version</span>
-                      <span className="keys" aria-label={`Shortcut ${s.shortcut}`}>{keys(s.shortcut)}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="ask-text">Set up AI to get started</span>
-                      <button className="btn primary" onClick={openProvider}>{ai.text}</button>
-                    </>
-                  )}
-                </div>
+                {provider?.ready ? (
+                  <button className="ask glass" onClick={() => emit("dodo://open-panel")}>
+                    <span className="ask-text">Type a task</span>
+                    <span className="keys" aria-label={`Shortcut ${s.shortcut}`}>{keys(s.shortcut)}</span>
+                  </button>
+                ) : (
+                  <div className="ask glass">
+                    <span className="ask-text">Set up AI to get started</span>
+                    <button className="btn primary" onClick={openProvider}>{ai.text}</button>
+                  </div>
+                )}
               </Field>
               <section className="card" aria-labelledby="recent">
                 <div className="card-head"><h2 id="recent" className="card-title">Recent tasks</h2></div>
-                <Empty title="No tasks yet">Tasks you ask for show up here with every step and what EsyPilot checked.</Empty>
+                <Empty title="Past tasks are not listed yet">The panel by Dodo shows the task you are running and how it ended. This list comes in a later version.</Empty>
               </section>
             </>
           )}
@@ -269,14 +267,14 @@ function App() {
           {page === "tasks" && (
             <>
               <Head title="Tasks" />
-              <section className="card"><Empty title="No tasks yet">Every task keeps its steps, approvals and results here, so you can see what EsyPilot did and when.</Empty></section>
+              <section className="card"><Empty title="Past tasks are not listed yet">EsyPilot keeps each task’s steps and approvals on this PC for 30 days. A later version shows them here.</Empty></section>
             </>
           )}
 
           {page === "insights" && (
             <>
               <Head title="Insights" />
-              <section className="card"><Empty title="Nothing to count yet">Tasks done, time saved and AI use by provider show up here once you have run some tasks.</Empty></section>
+              <section className="card"><Empty title="Nothing is counted here yet">A later version shows tasks done and time saved. The AI tokens used this month are in Settings.</Empty></section>
             </>
           )}
 

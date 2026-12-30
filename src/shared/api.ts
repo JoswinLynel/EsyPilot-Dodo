@@ -8,8 +8,9 @@ export type AppState = {
   shortcut_ok: boolean;
   version: string;
   data_dir: string;
-  /** Tasks can be sent, and the microphone works. */
-  tasks: boolean;
+  /** Whether tasks can be sent, or what is missing in Settings: a key, or its test. */
+  tasks: "ready" | "key" | "test";
+  /** The microphone works. */
   voice: boolean;
 };
 /** What the Rust core tells Dodo about the agent (decision D-022). Later milestones add thinking, acting, waiting, done. */

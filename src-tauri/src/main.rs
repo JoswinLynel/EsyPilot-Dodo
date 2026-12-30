@@ -52,14 +52,15 @@ struct Problem {
 }
 
 #[derive(Serialize, Clone)]
-struct AppState {
+pub struct AppState {
     settings: Settings,
     problem: Problem,
     shortcut_ok: bool,
     version: &'static str,
     data_dir: String,
-    /// Tasks can be sent, and the microphone works. The panel offers neither before it is true.
-    tasks: bool,
+    /// Whether tasks can be sent: "ready", or what is missing (`panel::tasks`).
+    tasks: &'static str,
+    /// The microphone works. The panel does not offer it before that.
     voice: bool,
 }
 
@@ -118,7 +119,7 @@ fn test_data_problem(test: Option<&std::path::Path>, normal: &std::path::Path) -
     (inside(&t, &n) || inside(&n, &t)).then(|| format!("ESYPILOT_DATA_DIR ({}) is the person's own EsyPilot folder or overlaps it", test.display()))
 }
 
-fn app_state_of(app: &AppHandle) -> AppState {
+pub fn app_state_of(app: &AppHandle) -> AppState {
     let s = app.state::<Shared>();
     let st = AppState {
         settings: s.settings.lock().unwrap().clone(),
@@ -126,8 +127,8 @@ fn app_state_of(app: &AppHandle) -> AppState {
         shortcut_ok: *s.shortcut_ok.lock().unwrap(),
         version: env!("CARGO_PKG_VERSION"),
         data_dir: data_dir().display().to_string(),
-        tasks: panel::tasks_on(),
-        voice: panel::tasks_on(), // the real microphone comes in step 8; until then only the scripted test shows it
+        tasks: panel::tasks(app),
+        voice: panel::scripted(), // the real microphone comes in step 8; until then only the scripted test shows it
     };
     st
 }

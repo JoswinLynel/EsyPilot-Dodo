@@ -24,6 +24,8 @@ body { background: linear-gradient(90deg, var(--tint) 0px, var(--tint-soft) 260p
 .field-text h2 { font: 600 26px/32px var(--display); letter-spacing: -0.01em; }
 .field-text p { margin-top: 8px; font-size: 15px; line-height: 22px; color: var(--text-2); }
 .ask { position: absolute; left: 24px; bottom: 24px; width: min(580px, calc(100% - 320px)); height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 22px; }
+button.ask { font: inherit; text-align: left; cursor: pointer; }
+button.ask:hover .ask-text { color: var(--text-1); }
 .ask-text { flex: 1; min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ask .keys { display: flex; gap: 4px; }
 .ask kbd { background: rgba(255, 255, 255, 0.7); }
@@ -90,7 +92,6 @@ button.side-status { width: 100%; border: 0; text-align: left; }
 button.side-status .icon { margin-left: auto; width: 14px; height: 14px; }
 button.side-status:hover { background: rgba(255, 255, 255, 0.85); }
 .card-title:focus { outline: none; }
-.link { padding: 0; border: 0; background: none; color: var(--moss); text-decoration: underline; text-align: left; }
 .ai .warn .link { color: inherit; }
 .ask .btn { height: 40px; border-radius: 20px; }
 @media (max-width: 1060px) {
