@@ -74,6 +74,8 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-068 | A click for every email: no "always", no sending by voice | Accepted (owner, with the plan, 30 Dec) |
 | D-069 | Files attached by asking; the attach button moves to Milestone 6.5 (changes D-048) | Accepted (owner, with the plan, 30 Dec) |
 | D-070 | Kept for 30 days: request, times, result, the draft's number; no address, subject or text | Accepted (owner, with the plan, 30 Dec) |
+| D-071 | How the Gmail screens behave: steps fold while an email is on show, "send it" aloud sends nothing, no Stop once Google has the email, a draft with unknown content is not sent, Disconnect keeps the two codes | Accepted (owner, 30 Dec) |
+| D-072 | Gmail through Google's own server for AI programs (MCP) instead of the direct service; saved contacts only | **Proposed**, see the [Milestone 5 plan, section 12](../milestones/m5-plan.md) |
 
 ## D-001 One Rust core process; windows are views
 
@@ -386,3 +388,11 @@ Settles D-029. Choice: leave WebView2's drawing on the graphics chip. Measured o
 ## D-064 Email through Gmail instead of Outlook (owner, 30 Dec 2026)
 
 Choice: Milestone 5 connects to a Gmail account through Google's official services, with the sign-in on Google's page. Outlook is on hold, and the read-only Outlook check of Milestone 2 (step 10) is no longer needed. Alternatives: new Outlook through UI Automation (D-016), which has no other way in and was never tested; the Gmail website, ruled out by D-017. Trade-off: before customers can use one shared connection, Google has to review EsyPilot.
+
+## D-071 How the Gmail screens behave (owner, 30 Dec 2026)
+
+Approved with the 28 boards on the canvas page "Gmail". While an email is on show, the finished steps fold into one line, so the email gets the room. "Send it", said aloud, sends nothing: the card answers that a click is needed, and anything else said there counts as a wish to change the email. Once the email is with Google there is no Stop button, only the sentence that it can't be stopped. A draft that was changed in Gmail and now holds something the card can't show is not sent; EsyPilot offers to open Gmail. Disconnect keeps the two codes from Google on this PC, so that signing in again needs no new ones.
+
+## D-072 Gmail through Google's own server for AI programs (proposed, 30 Dec 2026)
+
+From 1 February 2027 Google's terms require a program driven by an AI model to use Google's own server for such programs, not the Gmail service directly. Proposal: rewrite the mail and contacts parts for that server before going on with step 3. It would change D-065 (saved contacts only, perhaps a narrower permission) and make one rule of D-071 unnecessary (a draft changed in Gmail). Reasons, effects and alternatives: Milestone 5 plan, section 12.

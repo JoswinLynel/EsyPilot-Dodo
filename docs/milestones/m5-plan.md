@@ -176,7 +176,7 @@ The connection code of Milestone 3 (`gateway/http.rs`, `gateway/keys.rs`) is use
 
 Found on the way: Windows Credential Manager loses changes made at the same moment and still reports success, about one removal in ten in a stress test. EsyPilot now makes one change at a time and looks afterwards whether it is done, for the Gemini key too. Another program's change in the same instant could still undo one; a pass that came back that way has already been cancelled at Google.
 
-**Step 2, drawn 30 December 2026, waiting for the owner's approval.** 28 screens on the "EsyPilot redesign" canvas, page "Gmail": 10 for Settings, 18 for the panel. Nothing is built. Checked: no text is cut off at the panel's real limit of 560 px, the lowest text contrast is 6.1 to 1, and unslop's list of signs was gone through; the look from D-026 and D-058 stays as it is.
+**Step 2, approved by the owner on 30 December 2026 (D-071).** 28 screens on the "EsyPilot redesign" canvas, page "Gmail": 10 for Settings, 18 for the panel. Checked: no text is cut off at the panel's real limit of 560 px, the lowest text contrast is 6.1 to 1, and unslop's list of signs was gone through; the look from D-026 and D-058 stays as it is.
 
 What the drawings settle beyond this plan:
 - While an email is on show, the finished steps fold into one line, so the email gets the room and the request stays in view.
@@ -184,6 +184,8 @@ What the drawings settle beyond this plan:
 - Once the email is with Google there is no Stop button, only the sentence that it can't be stopped.
 - A draft that was changed in Gmail and now holds something the card can't show, such as a picture or a hidden copy, is not sent. EsyPilot offers to open Gmail.
 - Disconnect keeps the two codes on this PC, so that signing in again needs no new ones.
+
+**Step 3, held on 30 December 2026: Google changes its rules on 1 February 2027.** Found while checking Google's setup pages, before anything of step 3 was built. Section 12 has the finding and the proposed change (D-072), which waits for the owner.
 
 **Exit criteria**
 - The owner does these by voice, three times each: an email to "Cecilia" when there are two; an email with the latest PDF in Downloads attached; a draft that is not sent.
@@ -223,3 +225,34 @@ D-064, Gmail instead of Outlook, is already the owner's decision.
 | Google's setup is too hard for a customer | True today. It is for the owner's testing; the shared registration comes before release |
 | Google's review is refused, slow or costly | Decided before Milestone 9. The fallback is the narrower sending permission, or each customer's own registration |
 | Google changes its rules or its service | Only `gmail/` would change; the rest does not know Google |
+
+## 12. Proposed change: Google's own server for AI programs (D-072, waiting for the owner)
+
+**What Google decided.** Its [Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools) (dated 21 December 2026, in force from 1 February 2027) says that a program which is, or is driven by, an AI agent or model must reach Gmail through a "Google MCP": Google's own server made for AI programs, or its command-line tool. Calling the Gmail service directly, as step 1 does, is then against the terms. The only exception is for companies inside their own Google Workspace. Personal accounts are not exempt, and it is forbidden to hide that a program is one of these.
+
+**What happens to those who ignore it.** Google's [guide](https://developers.google.com/workspace/guides/quota-usage-tiers) names only lower limits, but its [announcement](https://workspaceupdates.googleblog.com/2026/11/mcp-servers-cli-standardized-usage-tiers-now-available.html) speaks of technical enforcement from the same day, so a block cannot be ruled out. Either way EsyPilot would break the terms of a service it depends on, and it is a product to be sold, which Google has to review first.
+
+**Google's server can do what is needed.** It has been open to everyone since November 2026, also for a personal account in Personal mode, free up to 5,000 requests a day and without a payment card. Read on 30 December 2026 from Google's pages and the server's public list of tools; nothing was tried with an account yet.
+
+| | As planned | With Google's server |
+|---|---|---|
+| Before the card | A draft in Gmail, read back and compared | Nothing leaves the PC except to Gemini. The card shows the email EsyPilot holds |
+| Send | The draft is read again, then sent with the approved text | The approved text, addresses and files are handed over as they stand on the card |
+| Google's own question | None | For anyone but yourself, Google asks once more whether EsyPilot may send. EsyPilot has to show that question |
+| "Write a draft", "Keep as draft" | The draft stays | The draft is made at that moment |
+| Changed in Gmail meanwhile | Noticed, asked again | Cannot happen: there is no draft before you decide |
+| The answer is lost while sending | EsyPilot looks whether the draft is gone: "probably sent" or "not sent" | Always "I don't know whether it was sent. Look in Gmail under Sent." |
+| People | Saved contacts and people you emailed before | **Saved contacts only** |
+| Permission | All drafts | Possibly narrower: send, and make drafts, without reading any. Step 3 shows whether Google's sign-in offers that; if not, `gmail.compose` as planned |
+
+- **Why no draft first:** Google's server does not say which files a draft holds, except with permission to read the mailbox. EsyPilot could then not check that the draft equals the card. Handing over the email itself needs no such check.
+- **Google's question.** It appears after your click on Send, in the same card. Google also offers "always allow" there, for this person or for all. EsyPilot has to show what Google offers, but that only silences Google's question: EsyPilot's own click on Send stays for every email (D-068).
+- **Disconnecting** must also delete what EsyPilot keeps from Gmail. That is the number of a draft; the request, the times and the result are EsyPilot's own.
+
+**What stays:** the sign-in, the two codes, Credential Manager, the rules for choosing a person, the tools and the approved look. **What changes:** `gmail/mail.rs`, `gmail/people.rs`, the stand-in and their tests are written again for Google's server; the screens for a draft changed in Gmail fall away; the facts in Settings no longer mention people emailed before; one new state, Google's question, is drawn for approval before it is built (step 5).
+
+**Still to find out in step 3:** whether the text arrives exactly as written; what Google's question looks like; whether the narrower permission works. Emails to the test account's own addresses never trigger Google's question. It can be tested by answering "Don't allow" for another address, so that nothing is sent.
+
+**Alternatives**
+- Keep the direct way. Allowed until 31 January 2027, against the terms afterwards.
+- Leave email out for now and go on with Milestone 6. Step 1 stays unused.

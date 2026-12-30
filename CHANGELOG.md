@@ -6,7 +6,8 @@
 
 - Plan approved with D-064 to D-070 ([m5-plan.md](docs/milestones/m5-plan.md)).
 - Step 1: signing in to Google, drafts, sending and contacts (`src-tauri/src/gmail/`), tested against a stand-in only; the app does not use it yet. Saving and removing keys in Credential Manager is now done one at a time and checked, because Windows loses changes made at the same moment.
-- Step 2: Gmail in Settings, choosing a person and the email card are drawn on the "EsyPilot redesign" canvas, page "Gmail" (28 boards). Waiting for the owner's approval; nothing is built.
+- Step 2: Gmail in Settings, choosing a person and the email card are drawn on the "EsyPilot redesign" canvas, page "Gmail" (28 boards). Approved by the owner on 30 December 2026 (D-071).
+- Step 3 is held before building: from 1 February 2027 Google's terms require AI programs to use Google's own server instead of the Gmail service directly. The change to the plan is proposed as D-072 ([m5-plan.md, section 12](docs/milestones/m5-plan.md)).
 
 ### Milestone 4: the assistant (approved 30 December 2026; memory and three typing checks open)
 
