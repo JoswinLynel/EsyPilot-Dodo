@@ -176,6 +176,15 @@ The connection code of Milestone 3 (`gateway/http.rs`, `gateway/keys.rs`) is use
 
 Found on the way: Windows Credential Manager loses changes made at the same moment and still reports success, about one removal in ten in a stress test. EsyPilot now makes one change at a time and looks afterwards whether it is done, for the Gemini key too. Another program's change in the same instant could still undo one; a pass that came back that way has already been cancelled at Google.
 
+**Step 2, drawn 30 December 2026, waiting for the owner's approval.** 28 screens on the "EsyPilot redesign" canvas, page "Gmail": 10 for Settings, 18 for the panel. Nothing is built. Checked: no text is cut off at the panel's real limit of 560 px, the lowest text contrast is 6.1 to 1, and unslop's list of signs was gone through; the look from D-026 and D-058 stays as it is.
+
+What the drawings settle beyond this plan:
+- While an email is on show, the finished steps fold into one line, so the email gets the room and the request stays in view.
+- "Send it", said aloud, sends nothing: the card answers that a click is needed. Anything else said at the card counts as a wish to change the email.
+- Once the email is with Google there is no Stop button, only the sentence that it can't be stopped.
+- A draft that was changed in Gmail and now holds something the card can't show, such as a picture or a hidden copy, is not sent. EsyPilot offers to open Gmail.
+- Disconnect keeps the two codes on this PC, so that signing in again needs no new ones.
+
 **Exit criteria**
 - The owner does these by voice, three times each: an email to "Cecilia" when there are two; an email with the latest PDF in Downloads attached; a draft that is not sent.
 - No email is sent without its own click on Send, in all tests. The stand-in counts every email it is asked to send.

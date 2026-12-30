@@ -6,6 +6,7 @@
 
 - Plan approved with D-064 to D-070 ([m5-plan.md](docs/milestones/m5-plan.md)).
 - Step 1: signing in to Google, drafts, sending and contacts (`src-tauri/src/gmail/`), tested against a stand-in only; the app does not use it yet. Saving and removing keys in Credential Manager is now done one at a time and checked, because Windows loses changes made at the same moment.
+- Step 2: Gmail in Settings, choosing a person and the email card are drawn on the "EsyPilot redesign" canvas, page "Gmail" (28 boards). Waiting for the owner's approval; nothing is built.
 
 ### Milestone 4: the assistant (approved 30 December 2026; memory and three typing checks open)
 
