@@ -212,14 +212,14 @@ These were calculations: 4,000 tokens of instructions, 2,500 per step, and 70% r
 | `low` | 33 of 36, then the failing task 3 of 3 after a fix | 13,000 (21,600) | 240 (1,200) | 18% | 10.5 s (25.6 s) | $0.009 ($0.014) | $0.018 |
 | `medium` | 36 of 36 | 15,300 (36,600) | 1,000 (3,000) | 24% | 17.4 s (33.1 s) | $0.013 ($0.023) | $0.025 |
 
-**Measured in step 7 (30 December 2026)** with real apps, `low`, two runs of each task that uses Gemini (the first Calculator round is counted, the second is not, see section 10). The PC ran on battery at reduced speed in the second run.
+**Measured in step 7 (30 December 2026)** with real apps, `low`: three rounds after the fixes. One Calculator round and one failed "Open Excel" are left out (section 10). The PC ran on battery at reduced speed in the last round.
 
 | Task | Requests | Sent | Received | Time | Cost | Questions |
 |---|---|---|---|---|---|---|
 | "Open Excel" | 0 | 0 | 0 | 2.5 and 6.4 s | $0 | 0 |
 | 48 times 17 in Calculator | 7 and 5 | 20,700 and 13,900 | 350 and 300 | 20 s | $0.013 and $0.010 | 1 |
-| The latest PDF in a folder | 2 | 5,000 | 80 | 4 and 18 s | $0.004 | 1 |
-| Open a file, after asking which of two | 4 and 5 | 10,400 and 13,100 | 150 and 190 | 20 and 15 s | $0.007 and $0.009 | 2 |
+| The latest PDF in a folder | 2 | 5,000 to 5,200 | 80 to 300 | 4 to 23 s | $0.004 | 1 |
+| Open a file, after asking which of two | 4 to 5 | 10,400 to 13,100 | 150 to 200 | 8 to 20 s | $0.007 to $0.009 | 2 |
 
 Almost 90% of the time is spent waiting for Google. Less text was reused than the 70% assumed, because the tasks are short. No task came near a limit.
 
@@ -290,7 +290,7 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 - **Questions:** at most two in a task: one for the app or folder, one when two files fit.
 - **Other checks on the final version or the one just before it:** unit tests 86 of 86, `--task-test` 8 of 8, self-test 18 of 18, `provider-check.mjs` 85 of 85, `panel-check.mjs` 112 of 112. One panel check had failed because the script looked a moment too early; it now waits for the final message.
 - **Automation suite with real apps, not all passed.** Last run at full speed: 84 passed, 4 failed. `apps_focus_window` has failed since Milestone 2. `keys_type_unicode_reads_back`, `keys_chord_then_type` and `keys_type_line_breaks` fail because Windows refuses to bring the test window to the front, so EsyPilot types nothing. The step 6 version, which passed them before, now fails the same three on this PC, so step 7 did not cause it. What did is not known.
-- **Not settled:** in later runs the PC was on battery at about 30% of its speed. Up to 11 more checks of stopping and of not typing into a wrong window failed there, in the step 6 version too, because in most trials the interference never started: the test gave up waiting before it could interfere. Such a trial shows nothing either way. All of these passed at full speed, and the typing and stop code has not changed in step 7. They have to be repeated with the PC on mains power. The check that a second Calculator window is recognised has not yet run successfully: its first run had a mistake in the test.
+- **Not settled:** in later runs the PC was on battery at about 30% of its speed. Up to nine more checks of stopping and of not typing into a wrong window failed there, in the step 6 version too, because in most trials the interference never started: the test gave up waiting before it could interfere. The speed check `snapshot_time` failed as well (up to 802 ms against 300). Such a trial shows nothing either way. All ten passed at full speed, and the typing and stop code has not changed in step 7. They have to be repeated with the PC on mains power. The check that a second Calculator window is recognised has not yet run successfully: its first run had a mistake in the test.
 - **Spent:** $0.55 in this step, $1.99 of the $5 for the milestone.
 - **Not covered:** changing an Excel sheet through Gemini on the final version (checked without Gemini only), other apps such as Word, and other models.
 
