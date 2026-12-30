@@ -12,6 +12,8 @@
 - Step 5: the task panel, the permission and approval cards and the Settings lists are drawn on the "EsyPilot redesign" canvas, page "Tasks and permissions" (27 boards). Approved by the owner on 30 December 2026 (D-058).
 - Step 6: the task panel with its cards, Pause, Stop and the step list; "Allowed apps" and "Allowed folders" with Remove in Settings; "Stop task" in the tray; an interrupted task is shown at the next start (database schema 7, which keeps an app's name with its permission). A card never takes the keyboard by itself. The normal app cannot start a task before step 7. New: `esypilot.exe --show-tasks <file>` and `scripts/panel-check.mjs`.
 
+- Step 7, waiting for the owner's own try: the normal app carries out typed tasks with real apps. "Open Excel" and the like need no AI. Excel cells are really entered, and a formula always asks (D-059). csv files open; an app already open is recognised; a look at a sheet sends less. New `scripts/real-tasks.ps1`. In the first paid run an Excel page with personal details was sent to Google; what happened and what changed is in the plan.
+
 ### Milestone 3: cloud AI foundation (approved 25 December 2026 with Gemini only; OpenAI still to do)
 
 - Plan approved with D-036 to D-041 ([m3-plan.md](docs/milestones/m3-plan.md)).

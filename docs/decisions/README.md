@@ -62,6 +62,7 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-056 | A new text named after a press can confirm it, and the person is shown which | Accepted; reported to the owner with step 4 |
 | D-057 | Tasks use `low` reasoning on 3.8 Flash | Accepted, as planned |
 | D-058 | How the panel and its cards behave: "For this task" first, a card never takes the keyboard, up to 560 px, the request put back | Accepted (owner, 30 Dec) |
+| D-059 | Excel cells are filled through Excel's own sheet object; a formula always asks | Accepted; reported to the owner with step 7 |
 
 ## D-001 One Rust core process; windows are views
 
@@ -338,3 +339,9 @@ Choice, approved with the step 5 designs:
 4. After a lost connection, a refused key or used-up credits, the request goes back in the text field.
 
 Added while building: a card ignores clicks on its buttons for its first half second, so that a click already on its way cannot answer it. Limit: a person who does not see the card is not called in any other way; the task waits.
+
+## D-059 Excel cells are filled through Excel's own sheet object (30 Dec 2026)
+
+Problem: Excel accepts a text for a cell through UI Automation and shows it, but never enters it in the sheet. Totals stay as they were, and EsyPilot reported success.
+
+Choice: for a cell in Excel, EsyPilot uses the object Excel offers for its own grid, sets that one cell and reads it back. It uses nothing else of that object: no macros, no other files. Setting Excel's formula bar is refused, because Excel ignores it. Entering a formula always asks, because a formula can fetch something from elsewhere. Alternative: typing into Excel with the keyboard, which needs Excel in front and stops when the person touches anything.

@@ -6,7 +6,7 @@ An EsyAI product. Separate from EsyType.
 
 ## Status
 
-**Milestone 3 (cloud AI foundation): approved on 25 December 2026 with Google Gemini only.** OpenAI follows when the owner has a key, and other items are open (see the report). EsyPilot can operate Windows apps (Milestone 2) and talk to Gemini, but it cannot do tasks yet: they follow in Milestone 4.
+**Milestone 3 (cloud AI foundation): approved on 25 December 2026 with Google Gemini only.** OpenAI follows when the owner has a key, and other items are open (see the report). EsyPilot can operate Windows apps (Milestone 2) and talk to Gemini, and on the `milestone-4` branch it carries out typed tasks, which is still being tested.
 
 | Milestone | State |
 |---|---|

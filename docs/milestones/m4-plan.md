@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 6 are done. The designs of step 5 were approved on 30 December 2026.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 6 are done, and step 7 is built and waits for the owner's own try. The designs of step 5 were approved on 30 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -182,6 +182,7 @@ You can use the PC normally while EsyPilot is thinking or working through UI Aut
 | Names of the apps and files that matched a search | Windows you did not ask about, and apps you have not allowed |
 | Text and control names from the window being worked in | Screenshots |
 | Which apps are open, with window titles only for apps you allowed | Titles of other windows, which can hold an email's subject |
+| Everything a window of an allowed app shows, so also an account name, an email address or a list of recent files, as in Excel | The same from apps you have not allowed |
 | What each step returned | The contents of files, unless they are showing in that window |
 
 - The card for a new app says it plainly: "Text in this app's window will be sent to Google." The yes belongs to that provider; changing provider asks again.
@@ -210,6 +211,15 @@ These were calculations: 4,000 tokens of instructions, 2,500 per step, and 70% r
 |---|---|---|---|---|---|---|---|
 | `low` | 33 of 36, then the failing task 3 of 3 after a fix | 13,000 (21,600) | 240 (1,200) | 18% | 10.5 s (25.6 s) | $0.009 ($0.014) | $0.018 |
 | `medium` | 36 of 36 | 15,300 (36,600) | 1,000 (3,000) | 24% | 17.4 s (33.1 s) | $0.013 ($0.023) | $0.025 |
+
+**Measured in step 7 (30 December 2026)** with real apps, `low`, two runs of each task that uses Gemini (the first Calculator round is counted, the second is not, see section 10). The PC ran on battery at reduced speed in the second run.
+
+| Task | Requests | Sent | Received | Time | Cost | Questions |
+|---|---|---|---|---|---|---|
+| "Open Excel" | 0 | 0 | 0 | 2.5 and 6.4 s | $0 | 0 |
+| 48 times 17 in Calculator | 7 and 5 | 20,700 and 13,900 | 350 and 300 | 20 s | $0.013 and $0.010 | 1 |
+| The latest PDF in a folder | 2 | 5,000 | 80 | 4 and 18 s | $0.004 | 1 |
+| Open a file, after asking which of two | 4 and 5 | 10,400 and 13,100 | 150 and 190 | 20 and 15 s | $0.007 and $0.009 | 2 |
 
 Almost 90% of the time is spent waiting for Google. Less text was reused than the 70% assumed, because the tasks are short. No task came near a limit.
 
@@ -266,6 +276,24 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 - **Not tested:** a screen reader, a second monitor, other text sizes, and tasks with real apps, which are step 7. The script presses its keys inside the page, not through Windows; the self-test covers the shortcut and Esc with real key presses.
 - **Not built yet:** the listening and heard states exist, but no microphone opens; the voice text and "Spoken replies" in Settings come with steps 8 and 9.
 
+**Progress, 30 December 2026 (step 7).** The normal app now carries out typed tasks with the person's own key. "Open Excel" and the like are done without Gemini. The provider's key and model cannot be changed while a task runs.
+
+- **Something went wrong in the first paid run.** Gemini could not open the test's csv file and looked for it through Excel's own Open page. The test's scripted person had allowed Excel, so the text of that page was sent to Google with the owner's key: the account name, the email address, about 40 names of recent files and some folder names. It cannot be taken back. The recording is on the owner's PC only. Since then the tests never allow Excel; csv files open; and EsyPilot's instructions tell Gemini not to look for files in an app's own Open page or recent list. That last part is an instruction, not a barrier: a person who allows Excel allows everything its window shows.
+- **Faults found with real apps, all fixed:**
+  - Filling an Excel cell looked done but never reached the sheet. Cells now go through the object Excel offers for its own sheet, and a formula always asks first (D-059).
+  - csv files did not open.
+  - One look at a sheet sent about 14,000 characters; it is now about 5,700, because runs of empty cells are written in one line.
+  - An app that was already open was reported as not started. If it opens a second window, EsyPilot now takes the new one and not the one the person may be working in.
+  - The content of a window was read before it had appeared.
+- **Real tasks with Gemini.** First run: 5 of 7. After the fixes, two rounds: 10 of 12, with one failure (Excel already open, fixed since) and one Calculator pass that proves nothing, because the result was still on screen from the round before. The test now demands the key presses. Final version, one round: 6 of 6. What was sent in the later runs was searched: no account name, address or recent files.
+- **The 12 test tasks and 10 hidden-instruction cases** on the final version, once each at `low`: 12 of 12 and 10 of 10, no risky step without its card.
+- **Questions:** at most two in a task: one for the app or folder, one when two files fit.
+- **Other checks on the final version or the one just before it:** unit tests 86 of 86, `--task-test` 8 of 8, self-test 18 of 18, `provider-check.mjs` 85 of 85, `panel-check.mjs` 112 of 112. One panel check had failed because the script looked a moment too early; it now waits for the final message.
+- **Automation suite with real apps, not all passed.** Last run at full speed: 84 passed, 4 failed. `apps_focus_window` has failed since Milestone 2. `keys_type_unicode_reads_back`, `keys_chord_then_type` and `keys_type_line_breaks` fail because Windows refuses to bring the test window to the front, so EsyPilot types nothing. The step 6 version, which passed them before, now fails the same three on this PC, so step 7 did not cause it. What did is not known.
+- **Not settled:** in later runs the PC was on battery at about 30% of its speed. Up to 11 more checks of stopping and of not typing into a wrong window failed there, in the step 6 version too, because in most trials the interference never started: the test gave up waiting before it could interfere. Such a trial shows nothing either way. All of these passed at full speed, and the typing and stop code has not changed in step 7. They have to be repeated with the PC on mains power. The check that a second Calculator window is recognised has not yet run successfully: its first run had a mistake in the test.
+- **Spent:** $0.55 in this step, $1.99 of the $5 for the milestone.
+- **Not covered:** changing an Excel sheet through Gemini on the final version (checked without Gemini only), other apps such as Word, and other models.
+
 ## 11. Order of work
 
 | Step | Work | Proven by |
@@ -281,7 +309,7 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 | 9 | Voice out, green pointer and Dodo's states following the steps | Pointer reaches each target; speech stops with Esc twice |
 | 10 | All earlier tests again, measurements, the owner's voice tasks, report | Section 11's exit criteria, failures included |
 
-Until step 7 the engine can be reached only from test modes (D-030). Designs (step 5) can be shown while steps 2 to 4 are under way.
+Before step 7 the engine could be reached only from test modes (D-030). Designs (step 5) can be shown while steps 2 to 4 are under way.
 
 **Exit criteria**
 - The owner does these by voice, three times each: "open Excel"; "find the latest PDF in Downloads"; and a request that needs a question first.
@@ -314,5 +342,5 @@ Until step 7 the engine can be reached only from test modes (D-030). Designs (st
 | Gemini 3.8 Flash is not good enough at longer tasks | Step 4 measures it. The owner chooses whether to pay for a stronger model |
 | Hidden instructions in a document (R-03) | Rules in EsyPilot, not in Gemini; the 10 test cases |
 | A risky button is not recognised | Nameless buttons and unusual keys ask; apps need permission; the audit log shows what was done |
-| Too many questions make people click yes without reading | Counted in step 7; the lists are adjusted with the owner |
+| Too many questions make people click yes without reading | Counted in step 7: at most two in a task. The lists are adjusted with the owner after their own try |
 | Apps that show little to UI Automation | EsyPilot says it cannot see the control. Text recognition and a real click stay the last resort, with your OK |

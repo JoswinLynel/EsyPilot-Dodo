@@ -1,7 +1,7 @@
 //! The task engine (Milestone 4 plan, section 5): one task at a time, from the request to its end. It asks a `Brain`
 //! what to do, lets `Hands` do it, saves every change of state before the next action, keeps the limits (D-043), and
 //! obeys Stop, Pause and the person's answers. It knows neither the provider (`mind`) nor the automation (`tools`).
-//! Until step 7 only test modes start a task (D-030).
+//! The panel starts tasks (`panel::task_start`), and so do the test modes.
 mod live;
 pub mod mind;
 pub mod quick;
