@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 6 are done, and step 7 is built and waits for the owner's own try. The designs of step 5 were approved on 30 December 2026.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 7 are done. The designs of step 5 were approved on 30 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -291,6 +291,7 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 - **Other checks on the final version or the one just before it:** unit tests 88 of 88, `--task-test` 8 of 8, self-test 18 of 18, `provider-check.mjs` 85 of 85, `panel-check.mjs` 112 of 112. One panel check had failed because the script looked a moment too early; it now waits for the final message.
 - **Automation suite with real apps, not all passed.** Last run, on the final version at full speed: 84 passed, 4 failed. `apps_focus_window` has failed since Milestone 2. `keys_type_unicode_reads_back`, `keys_chord_then_type` and `keys_type_line_breaks` fail because Windows refuses to bring the test window to the front, so EsyPilot types nothing. The step 6 version, which passed them before, now fails the same three on this PC, so step 7 did not cause it. What did is not known.
 - **Settled on mains power:** in earlier runs the PC was on battery at about 30% of its speed. Up to nine more checks of stopping and of not typing into a wrong window failed there, in the step 6 version too, because in most trials the interference never started. `snapshot_time` failed as well (up to 802 ms against 300). Repeated on the final version at full speed, all ten passed (82 ms), and so did the check that a second Calculator window is recognised.
+- **The owner's own try, 30 December 2026:** "Open Excel", the latest PDF in Downloads and a request that needs a question, typed in the normal app with their own key. The owner reports that all three worked. Tokens and times of these runs were not looked at.
 - **The owner's decision, the same day:** EsyPilot asks before it opens an app the person did not name (D-060). In the first paid run Gemini had opened Notepad by itself. Built after the paid runs, so it was checked without Gemini.
 - **Spent:** $0.55 in this step, $1.99 of the $5 for the milestone.
 - **Not covered:** changing an Excel sheet through Gemini on the final version (checked without Gemini only), other apps such as Word, and other models.
