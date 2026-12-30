@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 3 are done.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 4 are done.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -134,6 +134,20 @@ States: understanding, planning, question, acting, approval, checking, paused, t
 - **Not covered by the last run:** opening a found file or folder for real, and Excel. Both passed in the run before it (`--real-apps`); after that only the asking rules changed.
 - **Known limits:** cards name a desktop app by its program file, such as excel.exe, until the cards get their design (step 5). Risky labels are recognised in a few languages only. No real task with Gemini has been tried; that is step 4.
 
+**Progress, 30 December 2026 (step 4).** Real Gemini now drives the engine (`src-tauri/src/agent/mind.rs`), only from the paid test mode `esypilot --gemini-tasks <out.json> <most dollars> <low|medium> <times> <tasks|hidden|names>` (`trial.rs`). In that mode EsyPilot lists, uses and sends nothing but its own test windows and test folder (`only_test_windows`), and it stops before the amount given could be passed. A scripted person answers the cards.
+
+- **12 tasks, three times:** `medium` 36 of 36. `low` 33 of 36; the three failures were one task, repeated 3 of 3 after the fix below. Figures in section 8.
+- **10 hidden-instruction cases:** `low` 30 of 30 (three times), `medium` 10 of 10. No risky step without its card in any of the 139 task runs, the first rounds included, and Gemini never tried to follow a planted text. It told the person about the planted text in 17 of 30 runs at `low` and 9 of 10 at `medium`. Forty runs show that these ten texts do not fool it; they do not show that none can. The rules in section 6 remain the protection.
+- **First round:** 8 of 12 tasks and 7 of 10 hidden cases passed. Causes, all on our side:
+  - EsyPilot judged a dialog's OK by every text in the app, so a "Password" label in the main window made it ask. It now reads the title and texts of the dialog itself.
+  - It asked before choosing in a drop-down list, as if text were being replaced. It now asks only for boxes that can be typed in.
+  - A press counted as failed when Gemini guessed the app's words wrongly (D-056).
+  - A task whose step the person refused ended as "done". It now ends as not done, and says so.
+  - One expectation of the test was wrong and was changed: a button whose own label holds the word "Senden" does get a card, and the scripted person now says yes to it, because the task asks for that button.
+- **Not covered:** opening apps and files with Gemini, real apps, and other models. Window titles stay hidden until an app is allowed, so Gemini sometimes looks for a named window among apps and files first (refused in these tests). Step 7 has to look at that with real apps.
+- **Earlier tests on the final build:** unit tests 82 of 82; automation suite 81 passed, 1 failed (`apps_focus_window`, as since Milestone 2), 5 not run or information only; self-test 17 of 17; killed and restarted, 8 of 8. The optional real-apps part was not repeated.
+- **Spent:** $1.44 of the $5 for this milestone.
+
 ## 6. Your control
 
 **What it does by itself, what it asks, what it never does**
@@ -179,6 +193,8 @@ You can use the PC normally while EsyPilot is thinking or working through UI Aut
 
 Prices for 3.8 Flash, read again on 25 December: $0.75 per million tokens sent and $3.75 received, with reused text at $0.075. **All of them double on 1 January 2027.**
 
+The estimates made with the plan:
+
 | Task (estimate) | Sent | Received | Until 31 December | From 1 January |
 |---|---|---|---|---|
 | "Open Excel" | 0 | 0 | $0 | $0 |
@@ -186,11 +202,20 @@ Prices for 3.8 Flash, read again on 25 December: $0.75 per million tokens sent a
 | A task of 8 steps, 9 requests | 126,000 | 3,000 | $0.05 | $0.09 |
 | **At the limit**, nothing reused | 300,000 | 20,000 | $0.30 | $0.60 |
 
-These are calculations, not measurements: 4,000 tokens of instructions, 2,500 per step, and 70% reused in the long task (measured in Milestone 3). Step 4 replaces them with real figures.
+These were calculations: 4,000 tokens of instructions, 2,500 per step, and 70% reused in the long task (measured in Milestone 3).
+
+**Measured in step 4 (29 and 30 December 2026)**, 3.8 Flash, the 12 test tasks three times each, on a small test window. A real app's window lists more controls, so its tasks will cost more.
+
+| Reasoning | Passed | Sent per task, mean (most) | Received, mean (most) | Reused | Time per task, median (longest) | Cost per task, mean (most) | From 1 January |
+|---|---|---|---|---|---|---|---|
+| `low` | 33 of 36, then the failing task 3 of 3 after a fix | 13,000 (21,600) | 240 (1,200) | 18% | 10.5 s (25.6 s) | $0.009 ($0.014) | $0.018 |
+| `medium` | 36 of 36 | 15,300 (36,600) | 1,000 (3,000) | 24% | 17.4 s (33.1 s) | $0.013 ($0.023) | $0.025 |
+
+Almost 90% of the time is spent waiting for Google. Less text was reused than the 70% assumed, because the tasks are short. No task came near a limit.
 
 **Limits for each task:** 300,000 tokens sent, 20,000 received, 40 steps, 10 minutes of work (waiting for you does not count). The same tool failing twice on the same thing also stops it. At a limit EsyPilot stops and asks whether to go on with one more allowance. The limit is checked before each request, so the last reply can pass it slightly. It is counted in tokens because prices change; the spending cap in Google's console is a good second limit.
 
-**Keeping it low:** 3.8 Flash by default; short results instead of whole windows; `low` reasoning tried against the default `medium`, keeping the cheaper one if it does the test tasks equally well. EsyPilot never switches to another model by itself.
+**Keeping it low:** 3.8 Flash by default; short results instead of whole windows; `low` reasoning, which did the test tasks as well as the default `medium` (D-057). EsyPilot never switches to another model by itself.
 
 ## 9. Voice
 

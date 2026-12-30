@@ -70,8 +70,10 @@ pub struct Seen {
     pub text: String,
     /// It has the keyboard focus with nothing selected in it, so typing adds and replaces nothing.
     pub at_caret: bool,
+    /// A combo box with fixed items: nothing can be typed into it.
+    pub choice: bool,
     pub filled: Vec<(String, String)>,
-    /// The plain texts of its window, such as a dialog's question.
+    /// The plain texts of the dialog or window it is in, such as a dialog's question.
     pub around: Vec<String>,
 }
 
@@ -87,9 +89,22 @@ pub fn look(permits: &Permits, sel: &Selector) -> Result<Seen, ToolError> {
             (0..ranges.Length()?).try_fold(true, |all, i| Ok::<_, windows::core::Error>(all && ranges.GetElement(i)?.GetText(1)?.is_empty()))
         };
         let at_caret = el.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()) && unselected().unwrap_or(false);
-        let around = raw.iter().filter(|r| r.control_type == UIA_TextControlTypeId.0).map(|r| r.name.clone()).collect();
-        Ok(Seen { target, text: text_of(&el), at_caret, filled: filled(&raw), around })
+        let at = raw.iter().find(|r| r.el == el);
+        let choice = at.is_some_and(|at| at.control_type == UIA_ComboBoxControlTypeId.0
+            && !raw.iter().any(|r| r.control_type == UIA_EditControlTypeId.0 && r.path.starts_with(&at.path)));
+        let all: Vec<_> = raw.iter().map(|r| (r.path.as_slice(), r.control_type, r.name.as_str())).collect();
+        let around = texts_around(&all, at.map_or(&[], |r| &r.path));
+        Ok(Seen { target, text: text_of(&el), at_caret, choice, filled: filled(&raw), around })
     })
+}
+
+/// The title and texts of the innermost window around `at` that has any: a dialog is read by its own question, not by the labels of
+/// the window it belongs to.
+fn texts_around(all: &[(&[usize], i32, &str)], at: &[usize]) -> Vec<String> {
+    let under = |path: &[usize]| -> Vec<String> { all.iter().filter(|(p, t, n)| !n.is_empty() && (*p == path || (*t == UIA_TextControlTypeId.0 && p.starts_with(path)))).map(|(.., n)| n.to_string()).collect() };
+    let mut windows: Vec<&[usize]> = all.iter().filter(|(p, t, _)| *t == UIA_WindowControlTypeId.0 && at.starts_with(p)).map(|(p, ..)| *p).collect();
+    windows.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    windows.into_iter().map(under).find(|t| !t.is_empty()).unwrap_or_else(|| under(&[]))
 }
 
 /// What is filled in, ticked and selected in a window, for a card about a menu command.
@@ -525,6 +540,16 @@ pub fn focused_control(pid: u32) -> Result<(String, &'static str, String), ToolE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dialog_is_read_by_its_own_question() {
+        let (window, text, button) = (UIA_WindowControlTypeId.0, UIA_TextControlTypeId.0, 0);
+        let all: [(&[usize], i32, &str); 7] = [(&[], window, "Orders"), (&[0], window, "Dialog"), (&[0, 0], text, "Delete it?"), (&[0, 1], button, "OK"), (&[1], text, "Password"), (&[2], window, ""), (&[4], window, "Delete file")];
+        assert_eq!(texts_around(&all, &[0, 1]), ["Dialog", "Delete it?"]);
+        assert_eq!(texts_around(&all, &[4, 0]), ["Delete file"], "its title says enough");
+        assert_eq!(texts_around(&all, &[3]), ["Orders", "Delete it?", "Password"], "a button of the main window");
+        assert_eq!(texts_around(&all, &[2, 0]).len(), 3, "a dialog without a title or text: everything around it counts");
+    }
 
     fn t(name: &str, role: &'static str, app: &str) -> Target {
         Target { name: name.into(), role, app: app.into(), ..Default::default() }

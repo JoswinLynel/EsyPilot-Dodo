@@ -208,7 +208,8 @@ fn a_yes_covers_only_what_the_card_said() {
     std::thread::sleep(Duration::from_millis(50));
     assert!(did.lock().unwrap().is_empty());
     assert!(c.answer(second.card, Said::No));
-    ends(&c);
+    assert_eq!(ends(&c), State::Failed, "a task is not done when its step was refused");
+    assert!(c.view().note.ends_with("Not done, because you said no: Send"), "{}", c.view().note);
     assert!(did.lock().unwrap().is_empty(), "no means no");
 }
 
@@ -237,6 +238,17 @@ fn touching_the_keyboard_pauses_the_task() {
     assert_eq!(ends(&c), State::Failed, "the last step was not confirmed");
     assert_eq!(*did.lock().unwrap(), ["type"], "what was planned after it is not done");
     assert_eq!(text(&db, "SELECT state, result FROM task_step"), "Text(\"stopped\"),Text(\"You pressed a key.\")");
+}
+
+#[test]
+fn a_text_named_afterwards_confirms_only_if_the_app_showed_it() {
+    let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    for (seen, end) in [("Pressed Send", State::Done), ("Pressed", State::Failed), ("Sent to Dana", State::Failed)] {
+        let calls = Script::new(vec![vec![("write", json!({}))], vec![("finish", json!({"summary": "Sent.", "seen": seen}))]]);
+        let (c, _) = begin(&db(), calls, LIMITS, go, |_| Outcome::Unclear { content: String::new(), news: vec!["Pressed Send".into()] });
+        assert_eq!(ends(&c), end, "{seen}");
+        assert_eq!(c.view().note.contains("The app then showed: Pressed Send"), end == State::Done);
+    }
 }
 
 #[test]

@@ -190,7 +190,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
     let mut d = granted();
     let call = |name: &str, args: Value| ToolCall { id: "1".into(), name: name.into(), args: Ok(args) };
     let content = |o: Outcome| match o {
-        Outcome::Done { content, .. } | Outcome::Failed { content, .. } => content,
+        Outcome::Done { content, .. } | Outcome::Unclear { content, .. } | Outcome::Failed { content, .. } => content,
         Outcome::Touched { short } => short,
         Outcome::Behind { app } => format!("behind: {app}"),
     };

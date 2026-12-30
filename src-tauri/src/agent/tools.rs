@@ -39,9 +39,9 @@ pub fn tools() -> Vec<Tool> {
         tool("open_app", "Opens an app and gives its window.", json!({"app": text("Id from find_apps, such as a1")}), &[]),
         tool("list_windows", "Lists the open windows. Titles show only for apps the person has allowed.", json!({}), &[]),
         tool("bring_forward", "Brings a window to the front. Only type_text, press_keys and click_at need that, and they do it themselves.", json!({"window": window()}), &[]),
-        tool("inspect_window", "Lists the controls of a window with their ids. Do this before using a window, and again after it has changed.", json!({"window": window()}), &[]),
+        tool("inspect_window", "Lists the controls of a window with their ids. Do this before using a window, and again only when you need controls that were not there before.", json!({"window": window()}), &[]),
         tool("read_text", "Reads the whole text of one control.", json!({"control": control()}), &[]),
-        tool("set_text", "Sets the whole text of a field. Works in the background. Prefer it to type_text.", json!({"control": control(), "text": text("The field's new text")}), &[]),
+        tool("set_text", "Sets the whole text of a field, or chooses an item in a combo box by its name. Works in the background. Prefer it to type_text.", json!({"control": control(), "text": text("The field's new text, or the item")}), &[]),
         tool("press_button", "Presses a button or link. Works in the background.", json!({"control": control(), "expect": text(EXPECT)}), &[]),
         tool("set_toggle", "Switches a check box or switch on or off. Works in the background.", json!({"control": control(), "on": flag("true for on")}), &[]),
         tool("select_item", "Selects a list item, tab, tree item or radio button. Works in the background.", json!({"control": control()}), &[]),
@@ -56,7 +56,8 @@ pub fn tools() -> Vec<Tool> {
         tool("open_file", "Opens a file in its usual app.", json!({"file": text("Id from find_files, such as f1")}), &[]),
         tool("update_plan", "Shows the person your plan. Call it first, and again when the plan changes.", json!({"steps": list("Short steps in order")}), &[]),
         tool("ask_person", "Asks the person a question and waits. Use it whenever something is unclear; never guess names, recipients or amounts.", json!({"question": text("One question")}), &[]),
-        tool("finish", "Ends the task. Say what was done and what was not, only as far as the tools confirmed it.", json!({"summary": text("One or two sentences")}), &[]),
+        tool("finish", "Ends the task. Say what was done and what was not, only as far as the tools confirmed it.", 
+            json!({"summary": text("One or two sentences"), "seen": text("Only if the last press could not be confirmed but did work: the new text that shows it, word for word")}), &["seen"]),
     ]
 }
 
@@ -118,6 +119,8 @@ pub struct Desk {
     mark: String,
     /// Process ids of the tests' own windows, which run as powershell.exe. Set only by `for_test_windows`.
     test_windows: Vec<u32>,
+    /// Tests with a real model: nothing but the test windows and this folder is used, listed or sent.
+    only: Option<PathBuf>,
 }
 
 impl Desk {
@@ -126,7 +129,7 @@ impl Desk {
         let permits = Permits::load(&db.lock().unwrap(), provider);
         Desk {
             db, provider, sent_to, permits, installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], ours: HashMap::new(),
-            mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![],
+            mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None,
         }
     }
 
@@ -134,6 +137,12 @@ impl Desk {
     pub(super) fn for_test_windows(mut self, pids: &[u32]) -> Self {
         self.test_windows = pids.to_vec();
         self
+    }
+
+    /// As `for_test_windows`, and nothing else on this PC: no other window, app, file or folder outside `folder`.
+    pub(super) fn only_test_windows(mut self, pids: &[u32], folder: &std::path::Path) -> Self {
+        self.only = Some(std::fs::canonicalize(folder).map_or_else(|_| folder.to_path_buf(), |p| plain(&p)));
+        self.for_test_windows(pids)
     }
 
     fn quote(&self, text: &str) -> String {
@@ -208,6 +217,9 @@ impl Desk {
 
     /// The window is still the one the id was given for, and its app is not one EsyPilot never uses. Gives the app.
     fn app_of(&self, w: Win) -> Result<String, String> {
+        if self.only.is_some() && !self.test_windows.contains(&w.pid) {
+            return Err("That window is not part of this test.".into());
+        }
         let h = wins::hwnd(w.hwnd);
         if wins::pid_of(h) != w.pid {
             return Err("That window has closed. Use list_windows.".into());
@@ -239,6 +251,16 @@ impl Desk {
     }
 
     fn judge(&self, step: &Step) -> Result<Check, String> {
+        if let Some(folder) = &self.only {
+            let outside = match step {
+                Step::FindApps(_) | Step::OpenApp(_) | Step::OpenFile(_) => true,
+                Step::FindFiles { root, .. } => !root.starts_with(folder),
+                _ => false, // windows: `app_of`
+            };
+            if outside {
+                return Err("That is not available in this test.".into());
+            }
+        }
         let permission = |shown: String, kept: String| Ok(Check::Ask(Card { shown, kept, permission: true, stamp: 0 }));
         let app = match Self::window_of(step) {
             Some(w) => {
@@ -325,6 +347,9 @@ impl Desk {
     /// The name on cards. shortcut: a desktop app shows its program file, such as excel.exe; use its proper name when the
     /// cards get their design (step 5).
     fn app_name(&self, app: &str) -> String {
+        if self.only.is_some() {
+            return "Practice app".into(); // the test windows run as powershell.exe
+        }
         let on_start = self.installed.iter().flatten().find(|a| a.store && a.id.eq_ignore_ascii_case(app));
         on_start.map_or_else(|| app.to_string(), |a| a.name.clone())
     }
@@ -371,14 +396,15 @@ impl Desk {
         loop {
             let now = self.texts(w, &app);
             if shows(expect, w.hwnd, &before, &now) {
-                return Ok(Outcome::Done { short: "Done.".into(), content: "Done, and what you expected is there. Inspect the window again before using it.".into(), verified: Some(true) });
+                return Ok(Outcome::Done { short: "Done.".into(), content: "Done, and what you expected is there.".into(), verified: Some(true) });
             }
             if Instant::now() >= until {
                 let new: Vec<String> = fresh(&before.0, &now.0).into_iter().take(8).map(|t| cut(t, 200)).collect();
-                let content = if new.is_empty() && before.1 == now.1 { "Done, but nothing visible changed.".into() } else {
-                    format!("Done, but what you expected did not appear. Windows of the app: {} before, {} now. New texts:\n{}", before.1.len(), now.1.len(), self.quote(&new.join("\n")))
-                };
-                return Ok(Outcome::Done { short: "Done, but not confirmed.".into(), content, verified: Some(false) });
+                if new.is_empty() && before.1 == now.1 {
+                    return Ok(Outcome::Done { short: "Done, but not confirmed.".into(), content: "Done, but nothing visible changed.".into(), verified: Some(false) });
+                }
+                let content = format!("Done, but what you expected did not appear. Windows of the app: {} before, {} now. New texts:\n{}", before.1.len(), now.1.len(), self.quote(&new.join("\n")));
+                return Ok(Outcome::Unclear { content, news: new });
             }
             std::thread::sleep(Duration::from_millis(150));
         }
@@ -753,6 +779,21 @@ mod tests {
         ] {
             refused(&mut d, name, args);
         }
+    }
+
+    #[test]
+    fn a_test_with_a_real_model_reaches_nothing_else() {
+        let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut d = desk().only_test_windows(&[], &here.join("src"));
+        d.apps.push(App { name: "Any".into(), id: "any.exe".into(), store: false, from_start: true });
+        d.files.push(here.join("Cargo.toml"));
+        for (name, args) in [("find_apps", json!({"name": "e"})), ("open_app", json!({"app": "a1"})), ("open_file", json!({"file": "f1"})),
+            ("find_files", json!({"folder": here, "words": "x"})), ("find_files", json!({"folder": "documents", "words": "x"}))] {
+            assert!(refused(&mut d, name, args).contains("not available in this test"), "{name}");
+        }
+        assert!(matches!(d.check(&call("find_files", json!({"folder": here.join("src"), "words": "x"}))), Check::Ask(_)));
+        let Outcome::Done { content, .. } = d.act(&call("list_windows", json!({})), None, &mut || ()) else { panic!("must list") };
+        assert!(!content.contains("w1"), "{content}");
     }
 
     #[test]

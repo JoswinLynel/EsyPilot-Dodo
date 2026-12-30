@@ -79,7 +79,7 @@ fn browser_dir() -> std::path::PathBuf {
 
 /// The command-line modes that run tests. They must name their own data folder (owner, Milestone 2 review): a test
 /// never writes a database, a permission or a log into the person's own folder.
-const TEST_MODES: [&str; 7] = ["--task-test", "--task-hold", "--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test"];
+const TEST_MODES: [&str; 8] = ["--task-test", "--task-hold", "--self-test", "--automation-test", "--interrupt-test", "--mouse-check", "--front-test", "--gemini-tasks"];
 
 /// Why `test` cannot be a test's data folder, if it cannot: unset, not a full path, or the person's own folder, inside
 /// it or holding it.
@@ -491,6 +491,7 @@ fn main() {
     let interrupt_test = args.iter().position(|a| a == "--interrupt-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let mouse_check = args.iter().position(|a| a == "--mouse-check").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let front_test = args.iter().position(|a| a == "--front-test").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let gemini_tasks = args.iter().position(|a| a == "--gemini-tasks").map(|i| args[i + 1..].to_vec());
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
     let provider = provider::load(&db);
@@ -549,6 +550,8 @@ fn main() {
                 automation::suite::mouse_check(h, out);
             } else if let Some(out) = front_test.clone() {
                 automation::front::run(h, out);
+            } else if let Some(args) = gemini_tasks.clone() {
+                agent::trial::run(h, args); // uses the person's key and money, up to the amount in the arguments
             }
             info!("ready");
             Ok(())

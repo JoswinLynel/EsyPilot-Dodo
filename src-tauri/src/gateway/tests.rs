@@ -8,27 +8,27 @@ use std::sync::{Arc, Mutex};
 const TOOLS: &str = include_str!("samples/anthropic-tools.sse");
 
 #[derive(Clone)]
-enum Act {
+pub enum Act {
     Send(Vec<u8>),
     Wait(u64),
     /// Notes when the other side closes the connection.
     WatchClose,
 }
 
-struct Server {
-    address: String,
+pub struct Server {
+    pub address: String,
     /// Each request as received, and "closed".
     seen: Arc<Mutex<Vec<(Instant, String)>>>,
 }
 
 impl Server {
-    fn requests(&self) -> Vec<String> {
+    pub fn requests(&self) -> Vec<String> {
         self.seen.lock().unwrap().iter().map(|s| s.1.clone()).filter(|s| s != "closed").collect()
     }
 }
 
 /// One connection per answer, in order, each on its own thread; then nobody listens any more.
-fn serve(answers: Vec<Vec<Act>>) -> Server {
+pub fn serve(answers: Vec<Vec<Act>>) -> Server {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", l.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -69,7 +69,7 @@ fn serve(answers: Vec<Vec<Act>>) -> Server {
     Server { address, seen }
 }
 
-fn ok(body: &str) -> Vec<Act> {
+pub fn ok(body: &str) -> Vec<Act> {
     vec![Act::Send(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{body}").into_bytes())]
 }
 
@@ -329,7 +329,7 @@ fn the_model_list_is_read_and_a_refused_key_says_so() {
     assert!(!format!("{e} {e:?}").contains("invented"));
 }
 
-const GEMINI: &str = include_str!("samples/gemini-tools.sse");
+pub const GEMINI: &str = include_str!("samples/gemini-tools.sse");
 
 fn gemini() -> Conversation {
     let tool = Tool { name: "look_up".into(), description: "Looks up".into(), schema: serde_json::json!({"type": "object"}) };

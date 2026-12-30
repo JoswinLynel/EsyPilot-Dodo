@@ -1,11 +1,13 @@
 //! The task engine (Milestone 4 plan, section 5): one task at a time, from the request to its end. It asks a `Brain`
 //! what to do, lets `Hands` do it, saves every change of state before the next action, keeps the limits (D-043), and
-//! obeys Stop, Pause and the person's answers. It knows neither Gemini nor the automation tools: those arrive in steps
-//! 3 and 4. Until step 7 only test modes start a task (D-030).
+//! obeys Stop, Pause and the person's answers. It knows neither the provider (`mind`) nor the automation (`tools`).
+//! Until step 7 only test modes start a task (D-030).
 mod live;
+mod mind;
 mod rules;
 pub mod standin;
 mod tools;
+pub mod trial;
 pub use live::{behind as behind_test, run as tools_test};
 #[cfg(test)]
 mod tests;
@@ -95,11 +97,27 @@ pub enum Check {
 pub enum Outcome {
     /// `verified`: whether the effect was seen in the app; None if the step shows nothing about it either way.
     Done { short: String, content: String, verified: Option<bool> },
+    /// Something new showed, but not what the model had said would show that it worked. `news`: the new texts.
+    Unclear { content: String, news: Vec<String> },
     Failed { short: String, content: String },
     /// The person used the keyboard or mouse, or another window came forward, so the step stopped part-way (D-033).
     Touched { short: String },
     /// Windows did not let this app's window come forward, so nothing was done (D-042).
     Behind { app: String },
+}
+
+/// The last step that shows whether the task was done.
+struct Last {
+    /// What the person is told if it stays open.
+    open: String,
+    done: bool,
+    news: Vec<String>,
+}
+
+impl Last {
+    fn not(open: String) -> Self {
+        Last { open, done: false, news: vec![] }
+    }
 }
 
 pub trait Hands: Send {
@@ -272,7 +290,7 @@ struct Task {
     /// When the present state began.
     since: Instant,
     /// The last step, and whether it was confirmed in the app.
-    last: Option<(String, bool)>,
+    last: Option<Last>,
     /// How often each step has failed in a row.
     failures: HashMap<String, u32>,
 }
@@ -304,7 +322,7 @@ impl Task {
         }
         let answer = answer.map_err(|e| End::failed(&e.to_string()))?;
         if answer.calls.is_empty() {
-            return Err(self.finish(answer.text));
+            return Err(self.finish(answer.text, None));
         }
         // One call at a time, in order. After one that did not work the rest are not done: they were chosen before that.
         let mut broken = false;
@@ -340,7 +358,7 @@ impl Task {
                 },
                 None => Err("\"question\" is missing.".into()),
             },
-            "finish" => return Err(self.finish(words("summary").unwrap_or_default())),
+            "finish" => return Err(self.finish(words("summary").unwrap_or_default(), words("seen"))),
             _ => return self.step(hands, call),
         })
     }
@@ -359,6 +377,7 @@ impl Task {
                     let yes = !matches!(said, Said::No);
                     self.save(|db, id, now| db.execute("INSERT INTO task_approval (task, what, yes, at_ms) VALUES (?1, ?2, ?3, ?4)", params![id, card.kept, yes, now]))?;
                     if !yes {
+                        self.last = Some(Last::not(format!("Not done, because you said no: {}", card.kept)));
                         return self.failed(card.kept, "The person said no. Do not try to reach the same thing another way.".into());
                     }
                     if card.permission {
@@ -384,6 +403,7 @@ impl Task {
             let (state, short) = match &outcome {
                 Outcome::Done { short, verified: Some(false), .. } => ("not confirmed", short.clone()),
                 Outcome::Done { short, .. } => ("done", short.clone()),
+                Outcome::Unclear { .. } => ("not confirmed", "Done, but not confirmed.".into()),
                 Outcome::Failed { short, .. } => ("failed", short.clone()),
                 Outcome::Touched { short } => ("stopped", short.clone()),
                 Outcome::Behind { app } => ("not started", format!("Windows keeps {app} behind another window. Click it, then Continue.")),
@@ -393,17 +413,22 @@ impl Task {
             match outcome {
                 Outcome::Done { content, verified, .. } => {
                     if let Some(v) = verified {
-                        self.last = Some((what.clone(), v));
+                        self.last = Some(Last { done: v, ..Last::not(format!("Not confirmed: {what}")) });
                     }
                     self.failures.remove(&what);
                     return Ok(Ok(if verified == Some(false) { format!("{content}\nEsyPilot could not confirm in the app that this worked.") } else { content }));
                 }
+                Outcome::Unclear { content, news } => {
+                    self.last = Some(Last { news, ..Last::not(format!("Not confirmed: {what}")) });
+                    self.failures.remove(&what);
+                    return Ok(Ok(format!("{content}\nEsyPilot could not confirm in the app that this worked. If one of these new texts shows that it did, give that text to finish as \"seen\".")));
+                }
                 Outcome::Failed { content, .. } => {
-                    self.last = Some((what.clone(), false));
+                    self.last = Some(Last::not(format!("Not confirmed: {what}")));
                     return self.failed(what, content);
                 }
                 Outcome::Touched { .. } => {
-                    self.last = Some((what, false));
+                    self.last = Some(Last::not(format!("Not confirmed: {what}")));
                     self.wait(State::Paused, &short, &short)?;
                     return Ok(Err("The person used the keyboard or mouse, or another window came forward, so this step stopped part-way. Look at the window again before going on.".into()));
                 }
@@ -427,13 +452,19 @@ impl Task {
         Ok(Err(why))
     }
 
-    /// "Done" only if the last step was confirmed in the app, or if nothing had to be done.
-    fn finish(&self, text: String) -> End {
+    /// "Done" only if the last step was confirmed in the app, or if nothing had to be done. A text the model names now
+    /// confirms it only if it really was new after that step, and the person is shown which text it was (D-056).
+    fn finish(&self, text: String, seen: Option<String>) -> End {
         match &self.last {
-            Some((what, false)) => {
-                let kept = format!("Not confirmed: {what}");
+            Some(l) if !l.done => {
+                if let Some(s) = seen.and_then(|s| l.news.iter().find(|n| n.trim() == s)) {
+                    let shown = format!("{text}\nThe app then showed: {s}");
+                    return End { state: State::Done, shown: shown.trim().into(), kept: String::new() };
+                }
+                let kept = l.open.clone();
                 End { state: State::Failed, shown: if text.is_empty() { kept.clone() } else { format!("{text}\n{kept}") }, kept }
             }
+            None if text.trim().is_empty() => End::failed("The model gave no answer."),
             _ => End { state: State::Done, shown: text, kept: String::new() },
         }
     }

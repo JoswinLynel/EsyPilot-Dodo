@@ -229,7 +229,9 @@ pub fn set_text(seen: &Seen, text: &str, ours: Option<&str>) -> Rule {
     if let Some(r) = no_text(seen, text) {
         return r;
     }
-    if seen.text.is_empty() || seen.text == text || ours == Some(&seen.text) { Go } else { Ask("It replaces text that is already there.") }
+    // Choosing another item loses nothing, as with radio buttons.
+    let chooses = seen.choice && label(text) == Go;
+    if chooses || seen.text.is_empty() || seen.text == text || ours == Some(&seen.text) { Go } else { Ask("It replaces text that is already there.") }
 }
 
 pub fn type_text(seen: &Seen, text: &str) -> Rule {
@@ -275,7 +277,7 @@ mod tests {
     use super::*;
 
     fn seen(name: &str, role: &'static str) -> Seen {
-        Seen { target: Target { name: name.into(), role, app: "x.exe".into(), ..Target::default() }, text: String::new(), at_caret: false, filled: vec![], around: vec![] }
+        Seen { target: Target { name: name.into(), role, app: "x.exe".into(), ..Target::default() }, text: String::new(), at_caret: false, choice: false, filled: vec![], around: vec![] }
     }
 
     fn pressed(name: &str) -> Rule {
@@ -344,6 +346,16 @@ mod tests {
         assert_eq!(press(&Kind::Expand, &seen("Send options", "combo box")), Go, "opening a list does nothing yet");
         assert!(matches!(press(&Kind::Select, &seen("Pay slip.pdf", "list item")), Ask(_)), "selecting it pays nothing");
         assert!(matches!(menu(&["File".into(), "Delete".into()]), Ask(_)) && menu(&["File".into(), "Recent".into()]) == Go);
+    }
+
+    #[test]
+    fn choosing_in_a_list_replaces_nothing() {
+        let mut s = seen("Size", "combo box");
+        s.text = "Small".into();
+        assert!(matches!(set_text(&s, "Medium", None), Ask(_)), "one that can be typed in holds the person's text");
+        s.choice = true;
+        assert_eq!(set_text(&s, "Medium", None), Go);
+        assert!(matches!(set_text(&s, "Delete everything", None), Ask(_)));
     }
 
     #[test]

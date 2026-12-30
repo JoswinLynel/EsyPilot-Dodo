@@ -94,6 +94,9 @@ fn body(c: &Conversation, max_output: u32) -> Value {
     }
     // Google caches the unchanged start of a conversation by itself.
     let mut b = json!({"model": c.model, "store": false, "stream": true, "input": input, "generation_config": {"max_output_tokens": max_output}});
+    if let Some(level) = c.effort {
+        b["generation_config"]["thinking_level"] = level.into();
+    }
     if !c.system.is_empty() {
         b["system_instruction"] = c.system.as_str().into();
     }

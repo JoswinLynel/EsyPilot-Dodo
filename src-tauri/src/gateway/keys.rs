@@ -45,6 +45,12 @@ fn target(service: &str) -> HSTRING {
     HSTRING::from(format!("{}/{service}", prefix()))
 }
 
+/// The person's own key for a test that has its own data folder: read only, and only for the paid tests they agreed to
+/// (`--gemini-tasks`, D-055).
+pub fn load_for_paid_test(service: &str, address: &str) -> windows::core::Result<Option<Secret>> {
+    read(&HSTRING::from(format!("EsyPilot/{service}")), address)
+}
+
 /// Saves or replaces the key for `service`, tied to the address it may be sent to.
 pub fn save(service: &str, address: &str, key: &Secret) -> windows::core::Result<()> {
     let mut name: Vec<u16> = target(service).to_vec();
@@ -67,8 +73,12 @@ pub fn save(service: &str, address: &str, key: &Secret) -> windows::core::Result
 
 /// The key for `service`, only if it was saved for exactly this address. `Ok(None)` if there is none.
 pub fn load(service: &str, address: &str) -> windows::core::Result<Option<Secret>> {
+    read(&target(service), address)
+}
+
+fn read(name: &HSTRING, address: &str) -> windows::core::Result<Option<Secret>> {
     let mut p: *mut CREDENTIALW = std::ptr::null_mut();
-    match unsafe { CredReadW(&target(service), CRED_TYPE_GENERIC, None, &mut p) } {
+    match unsafe { CredReadW(name, CRED_TYPE_GENERIC, None, &mut p) } {
         Ok(()) => {}
         Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => return Ok(None),
         Err(e) => return Err(e),

@@ -58,6 +58,9 @@ Each decision: status, the choice, the alternatives considered, and why. "Owner"
 | D-052 | Browsers and Windows Settings can be opened, not operated | Accepted; follows from D-017 |
 | D-053 | The model says beforehand what will show that a press worked, and only something new counts | Accepted |
 | D-054 | The model uses short ids EsyPilot gave out, never paths or programs of its own | Accepted |
+| D-055 | One paid test mode may read the person's saved key, and reaches only test windows | Accepted (owner agreed to the paid tests, 29 Dec) |
+| D-056 | A new text named after a press can confirm it, and the person is shown which | Accepted; reported to the owner with step 4 |
+| D-057 | Tasks use `low` reasoning on 3.8 Flash | Accepted, as planned |
 
 ## D-001 One Rust core process; windows are views
 
@@ -309,3 +312,17 @@ Choice: pressing a button, choosing from a menu and clicking need an `expect`: a
 ## D-054 The model uses only ids EsyPilot gave out (29 Dec 2026)
 
 Choice: windows, controls, apps and files have ids such as w1, 3e12, a1 and f1. A control's id is valid only for the latest look at its window. A path or program name written by the model is refused, except a folder to search, which is checked against a list of system folders and then asks the person.
+
+## D-055 One paid test mode may read the person's saved key (29 Dec 2026)
+
+Choice: a run with its own data folder cannot see the person's keys. `--gemini-tasks` is the one exception: it reads the key, never changes or shows it, and searches its own files for it afterwards. It needs an amount in dollars, at most 5, and uses only its own test windows and folder. Alternative: asking the owner to save the key a second time for tests.
+
+## D-056 A new text named after a press can confirm it (30 Dec 2026)
+
+Problem: D-053 makes the model say beforehand what will appear. It cannot know every app's words: it expected "Sent" where the app wrote "Pressed Send", and a task that had worked was reported as failed.
+
+Choice: if something else new appeared, the model may name one of those texts when it finishes. EsyPilot accepts it only if that whole text really was new after the press, and shows it to the person: "The app then showed: Pressed Send". Limit: the model decides that the text means success, so an error message could be named by mistake. The person sees the words and can judge. Alternative: keep reporting such tasks as failed.
+
+## D-057 Tasks use `low` reasoning on 3.8 Flash (30 Dec 2026)
+
+Choice: `low` did the 12 test tasks and the 10 hidden-instruction cases as well as `medium`, about 30% cheaper and 40% faster. It mentions planted texts to the person less often. Step 7, which first starts tasks from the app, sets it and looks at it again with real apps. Which settings other models accept is checked before they are used for tasks.

@@ -3,7 +3,8 @@
 # When the window is shown it writes {"pid":..,"hwnd":..} to $Ready, so the test knows which window is its own.
 # Built from EsyType's bench/e2e/target-window.ps1: WinForms through PowerShell, so no SDK is needed.
 # $Command: a file the test may write one word into, so it can change the window without input: hang, remove, rebuild,
-# or "status <text>" to show text in the status line.
+# "status <text>" to show text in the status line, or "set <id> <text>" to give a control (or "title") this text.
+# Everything the status line has shown is kept in "$Ready.log", so a test can see that a button was pressed at any time.
 # $Witness (the input diagnostic): a file where the window notes the keyboard and mouse input it receives itself, with
 # times on the performance counter. Keys only as Shift, Enter, Esc, Ctrl, Alt, Win or other; never which character.
 param([Parameter(Mandatory)] [string] $Ready, [string] $Command = "$Ready.cmd", [string] $Title = "esypilot-fixture-$PID", [string] $Witness = '')
@@ -38,6 +39,7 @@ $secret = Field 'secret' 'Password' 176; $secret.UseSystemPasswordChar = $true; 
 
 # Buttons
 $status = Put (New-Object System.Windows.Forms.Label) 'status' 12 560 600 24; $status.Text = 'Ready'
+$status.Add_TextChanged({ [IO.File]::AppendAllText("$Ready.log", $status.Text + "`n") })
 $applied = 0
 $apply = Put (New-Object System.Windows.Forms.Button) 'apply' 12 216 110 30; $apply.Text = 'Apply'
 $apply.Add_Click({ $script:applied++; $status.Text = "Applied $script:applied" })
@@ -97,6 +99,10 @@ $poll.Add_Tick({
   elseif ($what -eq 'remove') { $box.Controls.Clear(); $status.Text = 'Removed' }
   elseif ($what -eq 'rebuild') { Rebuild; $status.Text = "Rebuilt $script:generation" }
   elseif ($what.StartsWith('status ')) { $status.Text = $what.Substring(7) }
+  elseif ($what.StartsWith('set ')) {
+    $id, $text = $what.Substring(4).Split(' ', 2); $text = $text.Replace('\n', "`r`n")
+    if ($id -eq 'title') { $f.Text = $text } else { $f.Controls.Find($id, $true)[0].Text = $text }
+  }
 })
 
 if ($Witness) {

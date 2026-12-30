@@ -70,11 +70,13 @@ pub struct Conversation {
     system: String,
     tools: Vec<Tool>,
     turns: Vec<Turn>,
+    /// How much the model reasons before it answers, in the provider's own words. None: the provider's default.
+    pub effort: Option<&'static str>,
 }
 
 impl Conversation {
     pub fn new(service: Service, model: &str, system: &str, tools: Vec<Tool>) -> Self {
-        Conversation { service, model: model.into(), system: system.into(), tools, turns: Vec::new() }
+        Conversation { service, model: model.into(), system: system.into(), tools, turns: Vec::new(), effort: None }
     }
 
     pub fn person(&mut self, text: &str) {
@@ -317,4 +319,4 @@ async fn or_stopped<T>(mut stop: watch::Receiver<bool>, work: impl Future<Output
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;
