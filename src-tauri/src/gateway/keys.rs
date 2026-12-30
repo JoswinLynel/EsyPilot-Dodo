@@ -1,6 +1,8 @@
 //! Provider keys, in Windows Credential Manager only (D-007, D-041). Never in the database, a file, the log or a window.
+use std::sync::Mutex;
+use std::time::Duration;
 use windows::core::{HSTRING, PWSTR};
-use windows::Win32::Foundation::ERROR_NOT_FOUND;
+use windows::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_RETRY};
 use windows::Win32::Security::Credentials::*;
 use zeroize::Zeroize;
 
@@ -17,8 +19,8 @@ impl Secret {
         (!s.0.is_empty() && s.0.len() <= CRED_MAX_CREDENTIAL_BLOB_SIZE as usize && s.0.bytes().all(|b| b.is_ascii_graphic())).then_some(s)
     }
 
-    /// The only way to read it, for the provider's request header.
-    pub(super) fn expose(&self) -> &str {
+    /// The only way to read it, for a request to the service it belongs to.
+    pub(crate) fn expose(&self) -> &str {
         &self.0
     }
 }
@@ -51,8 +53,30 @@ pub fn load_for_paid_test(service: &str, address: &str) -> windows::core::Result
     read(&HSTRING::from(format!("EsyPilot/{service}")), address)
 }
 
+/// Windows loses changes made at the same moment and still reports success. So EsyPilot makes one at a time and looks
+/// afterwards whether it is done.
+// shortcut: another program's change in the same instant can still undo one unseen, until somebody meets that; a removed
+// pass that comes back is already cancelled at Google
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn until(done: impl Fn() -> windows::core::Result<bool>, change: impl Fn() -> windows::core::Result<()>) -> windows::core::Result<()> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..5 {
+        change()?;
+        if done()? {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(ERROR_RETRY.to_hresult().into())
+}
+
 /// Saves or replaces the key for `service`, tied to the address it may be sent to.
 pub fn save(service: &str, address: &str, key: &Secret) -> windows::core::Result<()> {
+    until(|| Ok(load(service, address)?.is_some_and(|k| k.0 == key.0)), || write(service, address, key))
+}
+
+fn write(service: &str, address: &str, key: &Secret) -> windows::core::Result<()> {
     let mut name: Vec<u16> = target(service).to_vec();
     name.push(0);
     let mut user: Vec<u16> = address.encode_utf16().chain([0]).collect();
@@ -101,10 +125,12 @@ fn read(name: &HSTRING, address: &str) -> windows::core::Result<Option<Secret>> 
 
 /// Removing a key that is not there is not an error.
 pub fn remove(service: &str) -> windows::core::Result<()> {
-    match unsafe { CredDeleteW(&target(service), CRED_TYPE_GENERIC, None) } {
-        Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(()),
-        r => r,
-    }
+    let delete = || match unsafe { CredDeleteW(&target(service), CRED_TYPE_GENERIC, None) } {
+        Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(false),
+        r => r.map(|_| true),
+    };
+    // Gone is when there is nothing left to delete.
+    until(|| Ok(!delete()?), || delete().map(|_| ()))
 }
 
 #[cfg(test)]
@@ -146,6 +172,34 @@ mod tests {
         assert_eq!(get(at), None);
         remove("trial").unwrap();
         assert_eq!(others(), before, "the person's own credentials changed");
+    }
+
+    /// Windows loses changes when several are made at the same moment, and still reports success.
+    #[test]
+    fn changes_at_the_same_moment_are_not_lost() {
+        let at = "https://one.example";
+        let wrong: Vec<String> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..8)
+                .map(|t| {
+                    s.spawn(move || {
+                        let mut wrong = Vec::new();
+                        for i in 0..5 {
+                            let name = format!("same-moment-{t}-{i}");
+                            save(&name, at, &Secret::new(name.clone()).unwrap()).unwrap();
+                            if load(&name, at).unwrap().is_none() {
+                                wrong.push(format!("{name} not saved"));
+                            }
+                            remove(&name).unwrap();
+                        }
+                        wrong
+                    })
+                })
+                .collect();
+            all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
+        let left: Vec<String> = (0..8).flat_map(|t| (0..5).map(move |i| format!("same-moment-{t}-{i}"))).filter(|n| load(n, at).unwrap().is_some()).collect();
+        left.iter().for_each(|n| remove(n).unwrap());
+        assert!(wrong.is_empty() && left.is_empty(), "{wrong:?}, still there: {left:?}");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! failures into one set of errors.
 use super::{Error, Kind};
 use reqwest::header::{HeaderMap, HeaderValue};
-use reqwest::{Client, Response, Url};
+use reqwest::{Client, Method, Response, Url};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -56,6 +56,26 @@ impl Http {
         let response = self.client.get(format!("{}{path}", self.address)).headers(headers).send().await.map_err(lost)?;
         let mut b = check(self.body(response), read).await?;
         let body = b.read_up_to(MAX_JSON).await?;
+        serde_json::from_slice(&body).map_err(|_| Error::new(Kind::Unexpected, "reply is not JSON"))
+    }
+
+    /// The same connection to another address of the same service.
+    pub fn at(&self, address: &str) -> Result<Self, Error> {
+        if allowed(address).is_none() || allowed(address) != allowed(&self.address) {
+            return Err(Error::new(Kind::Rejected, "address is not like the first one"));
+        }
+        Ok(Http { client: self.client.clone(), address: address.trim_end_matches('/').into(), backoff: self.backoff, tap: None })
+    }
+
+    /// One request with a JSON answer; an empty answer is `Null`. It is never repeated here: what a lost answer means
+    /// is for the caller to find out.
+    pub async fn call(&self, method: Method, path: &str, headers: HeaderMap, body: Vec<u8>, within: Duration, read: ReadError) -> Result<Value, Error> {
+        let r = self.client.request(method, format!("{}{path}", self.address)).headers(headers).timeout(within).body(body);
+        let mut b = check(self.body(r.send().await.map_err(lost)?), read).await?;
+        let body = b.read_up_to(MAX_JSON).await?;
+        if body.is_empty() {
+            return Ok(Value::Null);
+        }
         serde_json::from_slice(&body).map_err(|_| Error::new(Kind::Unexpected, "reply is not JSON"))
     }
 
@@ -152,7 +172,7 @@ async fn check(mut b: Body, read: ReadError) -> Result<Body, Error> {
         300..=399 => Kind::Unexpected,
         _ => Kind::Rejected,
     });
-    Err(Error { kind, detail: format!("{status} {} {}", word(&words), word(&id)), after, retry })
+    Err(Error { kind, detail: format!("{status} {} {}", word(&words), word(&id)), after, retry, said: Some((status, word(&words))) })
 }
 
 /// Only what an error type or a request number is made of reaches the log, whatever the provider sends.

@@ -1105,8 +1105,10 @@ dependencies = [
 name = "esypilot"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "cpal",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

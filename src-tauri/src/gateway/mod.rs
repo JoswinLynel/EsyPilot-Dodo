@@ -3,7 +3,7 @@
 mod anthropic;
 pub mod check;
 mod gemini;
-mod http;
+pub(crate) mod http;
 pub mod keys;
 pub mod record;
 
@@ -190,11 +190,13 @@ pub struct Error {
     after: Option<Duration>,
     /// The provider said whether trying again makes sense.
     retry: Option<bool>,
+    /// The status and the service's own word for the error, when it answered at all.
+    pub said: Option<(u16, String)>,
 }
 
 impl Error {
     pub fn new(kind: Kind, detail: impl Into<String>) -> Self {
-        Error { kind, detail: detail.into(), after: None, retry: None }
+        Error { kind, detail: detail.into(), after: None, retry: None, said: None }
     }
 
     fn worth_retrying(&self) -> bool {
@@ -302,18 +304,22 @@ pub fn is_this_pc(address: &str) -> bool {
     http::allowed(address) == Some(true)
 }
 
+async fn or_stopped<T>(stop: watch::Receiver<bool>, work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    unless_stopped(stop, work).await.unwrap_or_else(|| Err(Error::new(Kind::Stopped, "stopped")))
+}
+
 /// Runs `work` until it ends or `stop` turns true, whichever is first; the loser is dropped, which closes its
 /// connection. If whoever holds the other end of `stop` is gone, that counts as stop.
-async fn or_stopped<T>(mut stop: watch::Receiver<bool>, work: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+pub(crate) async fn unless_stopped<T>(mut stop: watch::Receiver<bool>, work: impl Future<Output = T>) -> Option<T> {
     let mut stopped = pin!(async move {
         let _ = stop.wait_for(|s| *s).await;
     });
     let mut work = pin!(work);
     poll_fn(|cx| {
         if stopped.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(Error::new(Kind::Stopped, "stopped")));
+            return Poll::Ready(None);
         }
-        work.as_mut().poll(cx)
+        work.as_mut().poll(cx).map(Some)
     })
     .await
 }

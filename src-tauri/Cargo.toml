@@ -18,7 +18,10 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Provider connections (D-039): Windows' certificate store, no OpenSSL, no aws-lc.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "sync", "time"] }
+# Gmail: the one-time proof of a sign-in, random values, and the encoding emails use. Both were already in the build.
+ring = "0.17"
+base64 = "0.23"
 zeroize = "1"
 # Speech to text and the microphone, both on this PC (D-061).
 whisper-rs = "0.16"

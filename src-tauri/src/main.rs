@@ -6,6 +6,8 @@ mod logs;
 mod agent;
 mod automation;
 mod gateway;
+#[allow(dead_code)] // tested, but not yet reachable from the app: Settings uses it from step 3 of Milestone 5
+mod gmail;
 mod keyhook;
 mod overlay;
 mod panel;

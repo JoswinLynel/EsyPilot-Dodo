@@ -160,7 +160,21 @@ The connection code of Milestone 3 (`gateway/http.rs`, `gateway/keys.rs`) is use
 | 8 | The two open items of Milestone 4 | The cause found, or a written account of what was ruled out. Fixed only if the fix is small and safe; no test rule is loosened |
 | 9 | All earlier tests again, measurements, nine tries by the owner, report | The exit criteria below, failures included |
 
-**To find out in step 3,** because Google's pages do not settle it: whether Gmail gives the draft back exactly as written or changes its line breaks; whether `gmail.compose` is enough to read the account's own address; how long a freshly added contact takes to be found; how long sending takes.
+**To find out in step 3,** because Google's pages do not settle it: whether Gmail gives the draft back exactly as written or changes its line breaks; whether sending the approved text together with the draft works as described; which sender name people see, since EsyPilot gives only the address; how long a freshly added contact takes to be found; how long sending takes. (Google's reference says `gmail.compose` is enough to read the account's own address; step 3 confirms it.)
+
+**Step 1, done 30 December 2026.** The code is in `src-tauri/src/gmail/`. Nothing in the app uses it yet, and it has never spoken to the real Google: everything below was tested against a stand-in on this PC, so it shows that EsyPilot keeps its side, not that Google does. No Gemini credit was used.
+
+| Checked | Result |
+|---|---|
+| Signing in | The pass is saved and works after a restart. Foreign knocks on the waiting page, a wrong state, "not allowed", a missing permission, wrong codes, Stop: each ends cleanly and leaves no pass behind |
+| Draft | Comes back as written, with names, languages, emoji and files that are hard to carry. Python's mail reader, which knows nothing of EsyPilot, reads the same email |
+| Changed by somebody else | 10 kinds of change, each noticed, nothing sent |
+| Sending that breaks | 11 ways, plus a lost answer that cannot be checked. Never two emails, never "sent" without Google's word for it |
+| Contacts | One exact name is used; several, or only a similar name, are asked about; hidden signs in names are removed |
+| Where the pass is | No pass, code, address or text in 188 log lines |
+| Earlier tests on the new build | Unit tests 102 of 102, provider 85 of 85, what is sent: all, panel 128 of 128, killed and restarted 8 of 8 |
+
+Found on the way: Windows Credential Manager loses changes made at the same moment and still reports success, about one removal in ten in a stress test. EsyPilot now makes one change at a time and looks afterwards whether it is done, for the Gemini key too. Another program's change in the same instant could still undo one; a pass that came back that way has already been cancelled at Google.
 
 **Exit criteria**
 - The owner does these by voice, three times each: an email to "Cecilia" when there are two; an email with the latest PDF in Downloads attached; a draft that is not sent.
