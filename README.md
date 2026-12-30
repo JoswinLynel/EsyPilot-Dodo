@@ -14,7 +14,7 @@ An EsyAI product. Separate from EsyType.
 | 1 Desktop foundation | Approved; manual checks for Esc twice and the shortcut open |
 | 2 Windows automation foundation | Approved; Outlook spike and other items open |
 | 3 Cloud AI foundation | Approved with Gemini only; OpenAI and other items open |
-| 4 The assistant | Plan approved; steps 1 to 7 done, step 8 (voice in) built |
+| 4 The assistant | Plan approved; steps 1 to 8 done |
 | 5 to 9 | Not started |
 
 ## Read this first

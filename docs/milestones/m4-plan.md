@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 7 are done, and step 8 is built and waits for the owner's own try. The designs of step 5 were approved on 30 December 2026.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 8 are done. The designs of step 5 were approved on 30 December 2026.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -307,9 +307,10 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 - **Memory:** 35 MB before, at most 228 MB while it works, 36 MB a second after (EsyPilot's own process).
 - **Other checks:** unit tests 91 of 91; voice test 11 of 11; panel test 122 of 122, with four new pictures; self-test 18 of 18; `--task-test` 8 of 8; `provider-check.mjs` 85 of 85. Automation suite with real apps: 84 passed and 4 failed, the same four as in step 7. Idle memory with the main window closed 199 MB, inside the earlier range (181 to 213).
 - **The unslop check** of the new states ("One moment", no words heard, words kept, a question while listening) found nothing to change. They use the approved listening screen and its parts.
-- **Not tested:** a real voice. All speech in the tests came from Windows' own voices and from EsyType's clips; the real microphone was opened, but nobody spoke to it. Also not tested: another microphone, a microphone unplugged while speaking, a noisy room, and speech followed by a task with Gemini.
+- **The owner's own try, 30 December 2026:** "Open Excel", the latest PDF in Downloads and a request that needs a question, spoken in the normal app. The owner reports that all three worked. Times, tokens and what was heard were not looked at. The exit criteria ask for three times each; that is step 10.
+- **Not tested:** another microphone, a microphone unplugged while speaking, and a noisy room. In EsyPilot's own tests all speech came from Windows' voices and EsyType's clips.
 - **For later:** the two model files sit in a `models` folder beside the program and are not in git. The installer has to bring them.
-- **Spent:** nothing. No request was sent to Gemini.
+- **Spent:** nothing by the tests. The owner's own try used a little of their credit, not measured.
 
 ## 11. Order of work
 
