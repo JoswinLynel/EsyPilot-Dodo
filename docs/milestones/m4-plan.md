@@ -1,6 +1,6 @@
 # Milestone 4 plan: the assistant
 
-Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 4 are done.
+Status: **approved by the owner on 25 December 2026**, with decisions D-042 to D-049. The work is done on the `milestone-4` branch; steps 1 to 4 are done, and the designs of step 5 wait for approval.
 
 Scope from the [roadmap](roadmap.md#milestone-4-floating-assistant-and-the-loop). Design from [agent and tools](../architecture/agent-and-tools.md), the [security model](../architecture/security-model.md) and [speech and voice](../architecture/speech-and-voice.md). It joins the automation engine of Milestone 2 to the Gemini connection of Milestone 3.
 
@@ -244,6 +244,18 @@ Designs go on the "EsyPilot redesign" canvas, in EsyPilot's own white and moss g
 10. Done, failed, interrupted.
 11. No connection, no credit, key refused.
 12. Settings: allowed apps and folders with Remove, and spoken replies.
+
+**Progress, 30 December 2026 (step 5).** All 12 groups are drawn as 27 boards on the canvas page "Tasks and permissions". They wait for the owner's approval; nothing of them is built.
+
+- **What the unslop check found in the present panel:** it is 440 px high and mostly empty at rest; everything in it is centred, so a list of steps has no place; its note says tasks arrive later; its header names Dodo and not what is happening. No gradients, emoji or loud wording. The direction stays that of D-026.
+- **What changes:** the header says the state in words, with the time. The step trail runs down the panel, one dot for each checked step; a dot that is not checked also differs in shape or has words beside it. Whatever needs the person sits in one place at the bottom. Stop stays in the same place in every state of a task that has not ended. The panel is as tall as its content, at most 560 px, and older steps fold into one line.
+- **To respect when building (step 6):**
+  - A card never takes the keyboard by itself, because an Enter meant for another app could then approve it. Tapping Win+Alt+Space moves the keyboard into the panel, first to the card and not to its approve button.
+  - The buttons of a card stay in view. What the window holds scrolls above them, also by keyboard, and is never cut.
+  - Hiding the panel does not stop the task.
+  - `Card` needs a heading, a reason, and names with values in place of one line of text; apps need their friendly name with the program file.
+  - "Stop and change the words" stops the task and puts the heard text in the field. After a lost connection, a refused key or missing credits the request is put back in the field; the task itself has ended.
+- **Not drawn:** a dark look (EsyPilot has none), and the tray menu, which is Windows' own and only gains "Stop task".
 
 ## 11. Order of work
 

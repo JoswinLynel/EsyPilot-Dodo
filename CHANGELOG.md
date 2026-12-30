@@ -9,6 +9,7 @@
 - Step 2: the task engine (`src-tauri/src/agent/`) with saved states, limits, questions, approvals, Pause and Stop, against a scripted stand-in; database schema 5; unfinished tasks are marked interrupted at the next start; Esc twice stops the running task; `esypilot.exe --task-test <out.json>`.
 - Step 3: the 20 tools, the asking rules and the never list; permissions tied to the provider (database schema 6); an approval is refused once the window's content has changed; file search by kind, newest first (D-051 to D-054). Checked by the `agent_*` tests in the automation suite, without Gemini.
 - Step 4: real Gemini drives the engine, from the paid test mode `--gemini-tasks` on test windows only (D-055). 12 tasks and 10 hidden-instruction cases, results and costs in the plan. Fixed on the way: a dialog's OK is judged by the dialog's own title and text; choosing in a drop-down list no longer asks; a refused step no longer ends as "done"; a press can be confirmed by a new text named afterwards (D-056). Tasks use `low` reasoning (D-057).
+- Step 5: the task panel, the permission and approval cards and the Settings lists are drawn on the "EsyPilot redesign" canvas, page "Tasks and permissions" (27 boards), and wait for the owner's approval. No app code changed.
 
 ### Milestone 3: cloud AI foundation (approved 25 December 2026 with Gemini only; OpenAI still to do)
 
