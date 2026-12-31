@@ -1,10 +1,12 @@
 //! Signing in on Google's own page and keeping the pass it gives. EsyPilot never sees the password.
 //! https://developers.google.com/identity/protocols/oauth2/native-app
+use super::people::valid;
 use super::{b64url, fail, random, read_error, Fail, Google, Problem};
 use crate::gateway::http::{secret_header, Http, Limits};
 use crate::gateway::keys::{self, Secret};
 use crate::gateway::unless_stopped;
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use base64::Engine;
+use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use reqwest::{Method, Url};
 use serde_json::Value;
 use std::sync::Mutex;
@@ -14,9 +16,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
-const DRAFTS: &str = "https://www.googleapis.com/auth/gmail.compose";
+/// No permission to read anything in the mailbox, drafts included.
+const SEND: &str = "https://www.googleapis.com/auth/gmail.send";
+const DRAFTS: &str = "https://www.googleapis.com/auth/gmail.drafts.create";
 const CONTACTS: &str = "https://www.googleapis.com/auth/contacts.readonly";
-const OTHERS: &str = "https://www.googleapis.com/auth/contacts.other.readonly";
 
 const TIME_TO_SIGN_IN: Duration = Duration::from_secs(300);
 
@@ -34,19 +37,12 @@ impl Client {
     }
 }
 
-/// Which contacts the person allowed at Google.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Rights {
-    pub contacts: bool,
-    /// People written to but never saved.
-    pub others: bool,
-}
-
 /// Google's short pass, good for about an hour. Only in memory.
 struct Token {
     value: Secret,
     until: Instant,
-    rights: Rights,
+    /// The person allowed the saved contacts.
+    contacts: bool,
 }
 
 pub struct Account {
@@ -57,7 +53,9 @@ pub struct Account {
     client: Client,
     pass: Secret,
     token: Mutex<Option<Token>>,
-    /// Google wants one empty search before the first real one.
+    /// The account's own address, as Google last named it.
+    address: Mutex<Option<String>>,
+    /// Somebody has been looked up since EsyPilot started.
     pub(super) warm: Mutex<bool>,
 }
 
@@ -65,10 +63,15 @@ fn names(g: &Google) -> [String; 3] {
     ["id", "secret", "pass"].map(|n| format!("{}-{n}", g.slot))
 }
 
-/// Saves the two codes, so that signing in again does not need them.
-pub fn save_client(g: &Google, c: &Client) -> Result<(), Problem> {
+/// Saves the two codes, so that signing in again does not need them. Google shows the secret only once.
+fn save_client(g: &Google, c: &Client) -> Result<(), Problem> {
     let [id, secret, _] = names(g);
     keys::save(&id, &g.tokens, &c.id).and_then(|_| keys::save(&secret, &g.tokens, &c.secret)).map_err(storage)
+}
+
+fn forget_client(g: &Google) -> Result<(), Problem> {
+    let [id, secret, _] = names(g);
+    keys::remove(&id).and_then(|_| keys::remove(&secret)).map_err(storage)
 }
 
 pub fn load_client(g: &Google) -> Result<Option<Client>, Problem> {
@@ -91,13 +94,23 @@ fn storage(e: windows::core::Error) -> Problem {
     Problem::Storage
 }
 
-/// Opens Google's page with `open` and waits for the person to finish there. The pass is saved before this returns.
+/// Opens Google's page with `open` and waits for the person to finish there. The pass is saved before this returns; the
+/// two codes are saved first and deleted again only if Google refuses them.
 pub async fn sign_in(g: &Google, client: Client, open: impl FnOnce(&str) -> bool, stop: watch::Receiver<bool>) -> Result<Account, Problem> {
+    save_client(g, &client)?;
+    let result = go(g, client, open, stop).await;
+    if let Err(Problem::Codes) = result {
+        forget_client(g)?;
+    }
+    result
+}
+
+async fn go(g: &Google, client: Client, open: impl FnOnce(&str) -> bool, stop: watch::Receiver<bool>) -> Result<Account, Problem> {
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|_| Problem::Browser)?; // this PC only, a free port
     let back = format!("http://{}", listener.local_addr().map_err(|_| Problem::Browser)?);
     let (state, proof) = (random(), random());
     let challenge = b64url(ring::digest::digest(&ring::digest::SHA256, proof.as_bytes()).as_ref());
-    let scope = [DRAFTS, CONTACTS, OTHERS].join(" ");
+    let scope = ["openid", "email", SEND, DRAFTS, CONTACTS].join(" ");
     let page = Url::parse_with_params(&g.signin, [
         ("client_id", client.id.expose()),
         ("redirect_uri", &back),
@@ -122,7 +135,8 @@ pub async fn sign_in(g: &Google, client: Client, open: impl FnOnce(&str) -> bool
     let account = Account { pass, ..account };
     let kept = match account.keep(&v) {
         _ if *stop.borrow() => Err(Problem::Stopped),
-        Ok(_) => save_client(g, &account.client).and_then(|_| keys::save(&names(g)[2], &g.tokens, &account.pass).map_err(storage)),
+        Ok(_) if account.address().is_none() => Err(Problem::Unexpected),
+        Ok(_) => keys::save(&names(g)[2], &g.tokens, &account.pass).map_err(storage),
         Err(p) => Err(p),
     };
     if let Err(p) = kept {
@@ -183,6 +197,14 @@ async fn reply(s: &mut TcpStream, status: &str, words: &str) {
     .await;
 }
 
+/// The address in Google's note on who signed in. It came straight from Google over https, so its signature adds nothing
+/// (https://developers.google.com/identity/openid-connect/openid-connect#obtainuserinfo).
+fn owner(v: &Value, client: &str) -> Option<String> {
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(v["id_token"].as_str()?.split('.').nth(1)?).ok()?;
+    let claims: Value = serde_json::from_slice(&claims).ok()?;
+    claims["email"].as_str().filter(|a| claims["aud"] == client && valid(a)).map(str::to_string)
+}
+
 impl Account {
     fn new(g: &Google, client: Client, pass: Secret) -> Result<Self, Problem> {
         // Each request has its own time limit; this one only has to be longer than the longest of them.
@@ -190,7 +212,7 @@ impl Account {
         let unusable = |e| Problem::from(fail("address", e));
         let tokens = Http::new(&g.tokens, limits).map_err(unusable)?;
         let (mail, people) = (tokens.at(&g.mail).map_err(unusable)?, tokens.at(&g.people).map_err(unusable)?);
-        Ok(Account { google: g.clone(), tokens, mail, people, client, pass, token: Mutex::default(), warm: Mutex::new(false) })
+        Ok(Account { google: g.clone(), tokens, mail, people, client, pass, token: Mutex::default(), address: Mutex::default(), warm: Mutex::new(false) })
     }
 
     /// A request about the sign-in itself, with the two codes.
@@ -201,68 +223,53 @@ impl Account {
         self.tokens.call(Method::POST, path, headers, form.into_bytes(), self.google.patience, read_error).await.map_err(|e| fail("sign-in", e))
     }
 
-    /// Keeps the short pass from Google's reply, if it came with the permission for drafts.
-    fn keep(&self, v: &Value) -> Result<(HeaderValue, Rights), Problem> {
+    /// Keeps the short pass from Google's reply, if it came with the permission to send and to make drafts.
+    fn keep(&self, v: &Value) -> Result<(HeaderValue, bool), Problem> {
         let has = |s: &str| v["scope"].as_str().unwrap_or_default().split(' ').any(|w| w == s);
-        if !has(DRAFTS) {
+        if !has(SEND) || !has(DRAFTS) {
             return Err(Problem::NoPermission);
         }
         let value = v["access_token"].as_str().and_then(|t| Secret::new(t.into())).ok_or(Problem::Unexpected)?;
         let header = secret_header(&format!("Bearer {}", value.expose())).map_err(|_| Problem::Unexpected)?;
-        let rights = Rights { contacts: has(CONTACTS), others: has(OTHERS) };
+        let contacts = has(CONTACTS);
         let lasts = Duration::from_secs(v["expires_in"].as_u64().unwrap_or(0).min(86_400));
-        *self.token.lock().unwrap() = Some(Token { value, until: Instant::now() + lasts, rights });
-        Ok((header, rights))
+        if let Some(a) = owner(v, self.client.id.expose()) {
+            *self.address.lock().unwrap() = Some(a);
+        }
+        *self.token.lock().unwrap() = Some(Token { value, until: Instant::now() + lasts, contacts });
+        Ok((header, contacts))
     }
 
     /// A short pass that is good for another minute at least, asking Google for a new one if need be.
-    async fn token(&self) -> Result<(HeaderValue, Rights), Fail> {
-        let known = self.token.lock().unwrap().as_ref().filter(|t| t.until > Instant::now() + Duration::from_secs(60)).map(|t| (secret_header(&format!("Bearer {}", t.value.expose())), t.rights));
-        if let Some((Ok(header), rights)) = known {
-            return Ok((header, rights));
+    pub(super) async fn token(&self) -> Result<(HeaderValue, bool), Fail> {
+        let known = self.token.lock().unwrap().as_ref().filter(|t| t.until > Instant::now() + Duration::from_secs(60)).map(|t| (secret_header(&format!("Bearer {}", t.value.expose())), t.contacts));
+        if let Some((Ok(header), contacts)) = known {
+            return Ok((header, contacts));
         }
         let v = self.ask("/token", &[("grant_type", "refresh_token"), ("refresh_token", self.pass.expose())]).await;
         // Whatever was asked for next has not been sent.
         v.map_err(|f| Fail { refused: true, ..f }).and_then(|v| self.keep(&v).map_err(|problem| Fail { problem, refused: true }))
     }
 
-    pub(super) async fn rights(&self) -> Result<Rights, Problem> {
+    /// Forgets the short pass, for example because Google does not accept it any more.
+    pub(super) fn stale(&self) {
+        *self.token.lock().unwrap() = None;
+    }
+
+    /// Asks Google whether the sign-in is still good, and whether the contacts are allowed. Nothing in the account is
+    /// looked at.
+    pub async fn check(&self) -> Result<bool, Problem> {
+        self.stale();
         Ok(self.token().await?.1)
     }
 
-    /// One request to Gmail or the contacts. A pass that Google has stopped accepting is renewed once: a request it was
-    /// refused for has not been carried out.
-    pub(super) async fn call(&self, what: &str, to: &Http, method: Method, path: &str, kind: &str, body: Vec<u8>) -> Result<Value, Fail> {
-        let within = self.google.patience + Duration::from_millis(body.len() as u64 / 50); // at least 50 KB a second
-        let mut renewed = false;
-        loop {
-            let mut headers = HeaderMap::from_iter([(AUTHORIZATION, self.token().await?.0)]);
-            if let (false, Ok(kind)) = (kind.is_empty(), HeaderValue::from_str(kind)) {
-                headers.insert(CONTENT_TYPE, kind);
-            }
-            let start = Instant::now();
-            match to.call(method.clone(), path, headers, body.clone(), within, read_error).await {
-                Ok(v) => {
-                    info!("gmail, {what}: {} ms, {} bytes sent", start.elapsed().as_millis(), body.len());
-                    return Ok(v);
-                }
-                Err(e) if !renewed && e.said.as_ref().is_some_and(|s| s.0 == 401) => {
-                    renewed = true;
-                    *self.token.lock().unwrap() = None;
-                }
-                Err(e) => return Err(fail(what, e)),
-            }
-        }
-    }
-
-    /// The account's own address. The draft permission is enough for this.
-    pub async fn address(&self) -> Result<String, Problem> {
-        let v = self.call("own address", &self.mail, Method::GET, "/gmail/v1/users/me/profile", "", vec![]).await?;
-        v["emailAddress"].as_str().filter(|a| super::people::valid(a)).map(str::to_string).ok_or(Problem::Unexpected)
+    /// The account's own address. `None` only after a restart, until Google has been asked for anything.
+    pub fn address(&self) -> Option<String> {
+        self.address.lock().unwrap().clone()
     }
 
     /// Tells Google to cancel the pass. One that Google does not know any more is as good as cancelled.
-    async fn cancel(&self) -> bool {
+    pub async fn cancel(&self) -> bool {
         let body = Url::parse_with_params("http://form", [("token", self.pass.expose())]).ok().and_then(|u| u.query().map(str::to_string)).unwrap_or_default();
         let headers = HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded"))]);
         match self.tokens.call(Method::POST, "/revoke", headers, body.into_bytes(), self.google.patience, read_error).await {
@@ -277,7 +284,7 @@ impl Account {
 
     /// Cancels the pass at Google and deletes it here, in any case. `false`: Google could not be told, so the person has
     /// to remove EsyPilot on Google's own page.
-    pub async fn disconnect(self) -> Result<bool, Problem> {
+    pub async fn disconnect(&self) -> Result<bool, Problem> {
         let cancelled = self.cancel().await;
         keys::remove(&names(&self.google)[2]).map_err(storage)?;
         info!("gmail: disconnected, cancelled at Google: {cancelled}");

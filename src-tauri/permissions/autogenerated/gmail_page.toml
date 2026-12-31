@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gmail-page"
+description = "Enables the gmail_page command without any pre-configured scope."
+commands.allow = ["gmail_page"]
+
+[[permission]]
+identifier = "deny-gmail-page"
+description = "Denies the gmail_page command without any pre-configured scope."
+commands.deny = ["gmail_page"]

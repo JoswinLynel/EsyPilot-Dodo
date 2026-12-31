@@ -73,7 +73,15 @@ button.ask:hover .ask-text { color: var(--text-1); }
 .key-input::-ms-reveal { display: none; }
 .key-line .btn { height: 40px; border-radius: 20px; }
 .model { width: 320px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.pair .key-input { width: 100%; }
+.key-input::placeholder { color: var(--text-3); opacity: 1; }
+.form-end { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.form-end .btn { height: 40px; border-radius: 20px; }
+.key-input.short { flex: 0 1 320px; }
+.field-note { margin-top: 6px; }
 .facts { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; line-height: 18px; }
+.fact { display: contents; }
 .facts dt { color: var(--text-3); }
 .facts dd { margin: 0; color: var(--text-2); }
 .trail { list-style: none; margin: 0; padding: 0; display: flex; font-size: 13px; line-height: 18px; color: var(--text-2); }

@@ -72,9 +72,13 @@ impl Http {
     pub async fn call(&self, method: Method, path: &str, headers: HeaderMap, body: Vec<u8>, within: Duration, read: ReadError) -> Result<Value, Error> {
         let r = self.client.request(method, format!("{}{path}", self.address)).headers(headers).timeout(within).body(body);
         let mut b = check(self.body(r.send().await.map_err(lost)?), read).await?;
+        let events = b.response.headers().get("content-type").is_some_and(|t| t.as_bytes().starts_with(b"text/event-stream"));
         let body = b.read_up_to(MAX_JSON).await?;
         if body.is_empty() {
             return Ok(Value::Null);
+        }
+        if events {
+            return answer(body).ok_or_else(|| Error::new(Kind::Unexpected, "no answer among the events"));
         }
         serde_json::from_slice(&body).map_err(|_| Error::new(Kind::Unexpected, "reply is not JSON"))
     }
@@ -95,6 +99,13 @@ impl Http {
     fn body(&self, response: Response) -> Body {
         Body { response, tap: self.tap.clone() }
     }
+}
+
+/// The answer in a JSON-RPC reply that came as events. Others, such as notes on the progress, have no `id`.
+fn answer(mut body: Vec<u8>) -> Option<Value> {
+    body.extend(b"\n\n");
+    let mut lines = Lines { buffer: body, ..Lines::default() };
+    std::iter::from_fn(|| lines.event()).filter_map(|e| serde_json::from_str::<Value>(&e).ok()).find(|v| !v["id"].is_null())
 }
 
 /// Whether a key may be sent to this address, and if so whether it is this PC: https anywhere, plain http only here.

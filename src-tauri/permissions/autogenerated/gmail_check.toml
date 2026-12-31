@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gmail-check"
+description = "Enables the gmail_check command without any pre-configured scope."
+commands.allow = ["gmail_check"]
+
+[[permission]]
+identifier = "deny-gmail-check"
+description = "Denies the gmail_check command without any pre-configured scope."
+commands.deny = ["gmail_check"]

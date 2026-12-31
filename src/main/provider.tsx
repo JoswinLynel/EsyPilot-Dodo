@@ -208,7 +208,7 @@ export function ProviderCard({ p, set }: { p: Provider; set: (p: Provider) => vo
   );
 }
 
-function Warn({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
+export function Warn({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   return (
     <div className="warn" role="alert">
       <svg className="icon" aria-hidden="true"><use href="#i-alert" /></svg>

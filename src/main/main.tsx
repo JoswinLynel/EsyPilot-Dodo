@@ -3,9 +3,10 @@ import { createRoot } from "react-dom/client";
 import { emit, listen } from "@tauri-apps/api/event";
 import "../styles/pilot.css";
 import "./main.css";
-import { appState, cursorDemo, onEsc, permitsList, permitsRemove, providerState, saveSettings, settingNames, taskStop, type AppState, type Grant, type Provider, type Settings, type Tone } from "../shared/api";
+import { appState, cursorDemo, gmailState, onEsc, permitsList, permitsRemove, providerState, saveSettings, settingNames, taskStop, type AppState, type Gmail, type Grant, type Provider, type Settings, type Tone } from "../shared/api";
 import { tones } from "../dodo/character";
 import { Character, pack } from "../dodo/view";
+import { GmailCard } from "./gmail";
 import { ProviderCard, providerStatus } from "./provider";
 
 type Page = "home" | "tasks" | "insights" | "dodo" | "settings" | "help";
@@ -175,13 +176,15 @@ function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [error, setError] = useState("");
   const [provider, setProvider] = useState<Provider | null>(null);
+  const [gmail, setGmail] = useState<Gmail | null>(null);
   const [toProvider, setToProvider] = useState(0);
   const openProvider = () => { setPage("settings"); setToProvider((n) => n + 1); };
   useEffect(() => { if (toProvider) document.getElementById("ai")?.focus(); }, [toProvider, !!provider && !!state]);
   useEffect(() => {
     appState().then(setState);
     providerState().then(setProvider);
-    const un: Promise<() => void>[] = [listen<AppState>("settings", (e) => setState(e.payload)), listen<Provider>("provider", (e) => setProvider(e.payload))];
+    gmailState().then(setGmail);
+    const un: Promise<() => void>[] = [listen<AppState>("settings", (e) => setState(e.payload)), listen<Provider>("provider", (e) => setProvider(e.payload)), listen<Gmail>("gmail", (e) => setGmail(e.payload))];
     // The panel can send the person here: as the address of a new window, or as a message to an open one.
     const go = (place: string) => { if (place === "key") openProvider(); else if (place === "settings") setPage("settings"); };
     go(location.hash.slice(1));
@@ -296,6 +299,7 @@ function App() {
             <>
               <Head title="Settings" />
               {provider && <ProviderCard p={provider} set={setProvider} />}
+              {gmail && <GmailCard g={gmail} set={setGmail} />}
               <Allowed />
               <div className="grid">
                 <section className="card" aria-label="Dodo"><div className="card-head"><h2 className="card-title">Dodo</h2></div><DodoControls s={s} change={change} /></section>

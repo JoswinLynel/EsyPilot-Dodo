@@ -20,6 +20,23 @@ export type Said = { text: string; problem: string };
 
 /** Why talking to the provider failed (src-tauri/src/gateway/mod.rs, `Kind`). */
 export type Problem = "key" | "account" | "no_credit" | "limit" | "busy" | "network" | "silent" | "model_unavailable" | "too_long" | "cut_short" | "declined" | "rejected" | "unexpected" | "stopped";
+/** Gmail as the window may know it: that the codes and the sign-in are saved, never what they are. */
+export type Gmail = {
+  address: string | null;
+  /** The name under each email. */
+  name: string;
+  contacts: boolean;
+  /** Google no longer accepts the sign-in. */
+  ended: boolean;
+  signed: boolean;
+  codes: boolean;
+  busy: "browser" | "finish" | "leave" | null;
+  /** src-tauri/src/gmail/mod.rs, `Problem`; `said` is its sentence. */
+  problem: string | null;
+  said: string | null;
+  /** Disconnected here, but Google could not be told. */
+  left: boolean;
+};
 /** The AI provider as the window may know it: that a key is saved, never the key. */
 export type Provider = {
   saved: string | null;
@@ -103,6 +120,14 @@ export const providerSetModel = (model: string) => invoke<Provider>("provider_se
 export const providerTest = () => invoke<Provider>("provider_test");
 export const providerStop = () => invoke<void>("provider_stop");
 export const providerPage = (page: "keys" | "billing") => invoke<void>("provider_page", { page });
+export const gmailState = () => invoke<Gmail>("gmail_state");
+export const gmailCheck = () => invoke<Gmail>("gmail_check");
+/** Without codes, the saved ones are used. */
+export const gmailConnect = (id?: string, secret?: string) => invoke<Gmail>("gmail_connect", { id, secret });
+export const gmailStop = () => invoke<void>("gmail_stop");
+export const gmailName = (name: string) => invoke<Gmail>("gmail_name", { name });
+export const gmailDisconnect = () => invoke<Gmail>("gmail_disconnect");
+export const gmailPage = (page: "setup" | "clients" | "connections" | "signin") => invoke<void>("gmail_page", { page });
 
 /** Names people see for settings keys. */
 export const settingNames: Record<string, string> = { dodo: "Show Dodo", cursor: "Agent cursor", shortcut: "Shortcut", tone: "Dodo's colour", speak: "Spoken replies" };

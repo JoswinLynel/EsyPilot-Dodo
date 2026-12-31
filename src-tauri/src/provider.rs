@@ -180,7 +180,12 @@ pub fn mind(app: &AppHandle, request: &str) -> Result<Mind, String> {
 /// Google's address, or a test server on this PC. That needs a run with its own data folder, whose keys are apart from
 /// the person's (`keys::prefix`), so a real key never goes there.
 pub fn address() -> String {
-    test_address(std::env::var_os("ESYPILOT_DATA_DIR").is_some(), std::env::var("ESYPILOT_TEST_PROVIDER").ok()).unwrap_or_else(|| SERVICE.address().into())
+    test_server("ESYPILOT_TEST_PROVIDER").unwrap_or_else(|| SERVICE.address().into())
+}
+
+/// The test server named in this environment variable, if this run may use one.
+pub fn test_server(variable: &str) -> Option<String> {
+    test_address(std::env::var_os("ESYPILOT_DATA_DIR").is_some(), std::env::var(variable).ok())
 }
 
 fn test_address(own_data: bool, address: Option<String>) -> Option<String> {
@@ -469,15 +474,19 @@ pub fn provider_stop(app: AppHandle) {
 /// Opens one of the provider's own pages in the person's browser. The window names the page, never an address.
 #[tauri::command]
 pub fn provider_page(page: String) -> Result<(), String> {
-    use windows::core::{w, HSTRING};
-    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let url = match page.as_str() {
         "keys" => KEYS_PAGE,
         "billing" => BILLING_PAGE,
         _ => return Err("EsyPilot does not know this page.".into()),
     };
-    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL) };
-    if r.0 as usize > 32 { Ok(()) } else { Err(format!("Windows could not open your browser. The page is {url}")) }
+    if browse(url) { Ok(()) } else { Err(format!("Windows could not open your browser. The page is {url}")) }
+}
+
+/// Opens an address in the person's browser. Only for addresses EsyPilot made itself.
+pub fn browse(url: &str) -> bool {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL) }.0 as usize > 32
 }
 
 #[cfg(test)]

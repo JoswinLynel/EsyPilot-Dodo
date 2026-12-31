@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gmail-stop"
+description = "Enables the gmail_stop command without any pre-configured scope."
+commands.allow = ["gmail_stop"]
+
+[[permission]]
+identifier = "deny-gmail-stop"
+description = "Denies the gmail_stop command without any pre-configured scope."
+commands.deny = ["gmail_stop"]

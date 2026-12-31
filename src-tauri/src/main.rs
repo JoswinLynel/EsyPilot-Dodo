@@ -6,7 +6,7 @@ mod logs;
 mod agent;
 mod automation;
 mod gateway;
-#[allow(dead_code)] // tested, but not yet reachable from the app: Settings uses it from step 3 of Milestone 5
+#[allow(dead_code)] // writing and sending are tested, but tasks reach them only from step 4 of Milestone 5
 mod gmail;
 mod keyhook;
 mod overlay;
@@ -35,6 +35,7 @@ pub struct Shared {
     problem: Mutex<Problem>,
     pub db: Arc<Mutex<rusqlite::Connection>>,
     pub provider: Mutex<provider::Live>, // lock `db` first where both are needed
+    pub gmail: Mutex<gmail::settings::Live>, // the same
     pub cursor: Option<overlay::Cursor>,
     dodo_menu: Mutex<Option<CheckMenuItem<Wry>>>,
     pub stop_menu: Mutex<Option<MenuItem<Wry>>>,
@@ -318,6 +319,7 @@ fn place_bottom_right(win: &WebviewWindow, w: f64, h: f64) {
 
 fn create_dodo(app: &AppHandle) -> tauri::Result<()> {
     let win = WebviewWindowBuilder::new(app, "dodo", WebviewUrl::App("dodo.html".into()))
+        .general_autofill_enabled(false) // the browser would keep what is typed in its own file
         .title("Dodo")
         .inner_size(120.0, 120.0)
         .resizable(false)
@@ -358,6 +360,7 @@ pub fn open_main_at(app: &AppHandle, place: &str) {
         return;
     }
     match WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("index.html#{place}").into()))
+        .general_autofill_enabled(false) // as above; it ignores autocomplete="off", and a secret can land in the wrong field
         .title("EsyPilot")
         .inner_size(1120.0, 740.0)
         .min_inner_size(860.0, 600.0)
@@ -524,6 +527,9 @@ fn main() {
     if args.iter().any(|a| a == "--find-key") {
         std::process::exit(gateway::record::run_find(&provider::address(), &[data_dir(), browser_dir()]));
     }
+    if args.iter().any(|a| a == "--gmail-check") {
+        std::process::exit(gmail::trial::run()); // uses the saved sign-in; asks before it sends the one email
+    }
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     logs::init(dir.join("logs"));
@@ -557,6 +563,7 @@ fn main() {
     let start_hidden = args.iter().any(|a| a == "--minimized");
     let dodo_on = settings.dodo;
     let provider = provider::load(&db);
+    let gmail = gmail::settings::load(&db);
     let shortcut = valid_shortcut(&settings.shortcut).expect("checked above");
     let cursor = overlay::Cursor::start();
     #[allow(unused_mut)]
@@ -572,6 +579,7 @@ fn main() {
             problem: Mutex::new(Problem { reset, kept: kept.map(|k| k.display().to_string()) }),
             db: Arc::new(Mutex::new(db)),
             provider: Mutex::new(provider),
+            gmail: Mutex::new(gmail),
             cursor,
             dodo_menu: Mutex::new(None),
             stop_menu: Mutex::new(None),
@@ -643,6 +651,13 @@ fn main() {
             provider::provider_test,
             provider::provider_stop,
             provider::provider_page,
+            gmail::settings::gmail_state,
+            gmail::settings::gmail_check,
+            gmail::settings::gmail_connect,
+            gmail::settings::gmail_stop,
+            gmail::settings::gmail_name,
+            gmail::settings::gmail_disconnect,
+            gmail::settings::gmail_page,
             panel::task_view,
             panel::task_start,
             panel::task_answer,

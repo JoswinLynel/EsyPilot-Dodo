@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The main window: reads the app's state and is the only window that can change settings, permissions or the AI provider.",
+  "description": "The main window: reads the app's state and is the only window that can change settings, permissions, the AI provider or Gmail.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -15,6 +15,13 @@
     "allow-provider-test",
     "allow-provider-stop",
     "allow-provider-page",
+    "allow-gmail-state",
+    "allow-gmail-check",
+    "allow-gmail-connect",
+    "allow-gmail-stop",
+    "allow-gmail-name",
+    "allow-gmail-disconnect",
+    "allow-gmail-page",
     "allow-task-stop",
     "allow-permits-list",
     "allow-permits-remove"

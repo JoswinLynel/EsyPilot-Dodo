@@ -1,8 +1,8 @@
 //! Finding a person's address by the name the owner said. The model never sees what is found here (D-066).
 use super::account::Account;
-use super::{visible, Problem};
-use reqwest::{Method, Url};
-use serde_json::Value;
+use super::server::Reply;
+use super::{visible, Fail, Problem};
+use serde_json::{json, Value};
 
 /// One address of one person.
 #[derive(Clone, PartialEq, Debug)]
@@ -38,67 +38,53 @@ fn words(s: &str) -> Vec<String> {
 
 /// Everybody in one reply, and whether every word that was asked for is a word of their name.
 fn read(v: &Value, asked: &[String]) -> Vec<(bool, Person)> {
-    let mut all = Vec::new();
-    for p in v["results"].as_array().into_iter().flatten().map(|r| &r["person"]) {
-        let texts = |field: &str, of: &str| p[field].as_array().into_iter().flatten().filter_map(|n| n[of].as_str()).map(str::to_string).collect::<Vec<_>>();
-        let (names, nicknames) = (texts("names", "displayName"), texts("nicknames", "value"));
-        let known: Vec<String> = names.iter().chain(&nicknames).flat_map(|n| words(n)).collect();
-        let sure = !asked.is_empty() && asked.iter().all(|w| known.contains(w));
-        let name: String = visible(names.first().or(nicknames.first()).map_or("", |n| n)).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
-        for address in texts("emailAddresses", "value").iter().map(|a| a.trim()).filter(|a| valid(a)) {
-            all.push((sure, Person { name: name.clone(), address: address.into() }));
+    let mut all: Vec<(bool, Person)> = Vec::new();
+    for p in v["results"].as_array().into_iter().flatten() {
+        let (name, address) = (p["name"].as_str().unwrap_or_default(), p["email"].as_str().unwrap_or_default().trim());
+        let known = words(name);
+        let sure = asked.iter().all(|w| known.contains(w));
+        if valid(address) && !all.iter().any(|(_, q)| q.address.eq_ignore_ascii_case(address)) {
+            let name = visible(name).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
+            all.push((sure, Person { name, address: address.into() }));
         }
     }
     all
 }
 
 impl Account {
-    /// Looks a name up among the saved contacts and the people written to before.
+    /// Looks a name up among the saved contacts.
+    // shortcut: Google gives one name and one address for each contact, so a second address or a nickname is not known,
+    // until Google's server tells more
     pub async fn find(&self, name: &str) -> Result<Found, Problem> {
-        let rights = self.rights().await?;
-        // People with the permission each list needs, and what may be asked of it.
-        let lists = [(rights.contacts, "/v1/people:searchContacts", "names,nicknames,emailAddresses"), (rights.others, "/v1/otherContacts:search", "names,emailAddresses")];
-        let lists: Vec<_> = lists.into_iter().filter(|l| l.0).collect();
-        if lists.is_empty() {
+        if !self.token().await?.1 {
             return Err(Problem::NoContacts);
         }
         let asked = words(name);
         if asked.is_empty() {
             return Ok(Found::Nobody);
         }
-        let first = !*self.warm.lock().unwrap();
-        if first {
-            for (_, path, fields) in &lists {
-                self.search(path, fields, "").await?;
-            }
-            *self.warm.lock().unwrap() = true;
-        }
-        for again in [first, false] {
-            let mut all: Vec<(bool, Person)> = Vec::new();
-            for (_, path, fields) in &lists {
-                for (sure, p) in read(&self.search(path, fields, name.trim()).await?, &asked) {
-                    if !all.iter().any(|(s, q)| (*s || !sure) && q.address.eq_ignore_ascii_case(&p.address)) {
-                        all.retain(|(_, q)| !q.address.eq_ignore_ascii_case(&p.address));
-                        all.push((sure, p));
-                    }
-                }
-            }
+        let warm = *self.warm.lock().unwrap();
+        for last in [warm, true] {
+            let mut all = match self.tool(&self.people, "search_contacts", json!({ "query": name.trim(), "maxResults": 30 }), None).await {
+                Ok(Reply::Done(v)) => read(&v, &asked),
+                Ok(Reply::Asks(_)) => return Err(Problem::Unexpected),
+                Err(Fail { problem: Problem::NoPermission, .. }) => return Err(Problem::NoContacts),
+                Err(f) => return Err(f.problem),
+            };
             let any_sure = all.iter().any(|a| a.0);
             all.retain(|a| a.0 == any_sure);
             let mut all: Vec<Person> = all.into_iter().map(|a| a.1).collect();
             match all.len() {
                 // Google may not have been ready for the first search ever; "nobody" is only believed the second time.
-                0 if again => tokio::time::sleep(self.google.settle).await,
+                0 if !last => tokio::time::sleep(self.google.settle).await,
                 0 => break,
-                1 if any_sure => return Ok(Found::One(all.remove(0))),
-                _ => return Ok(Found::Several(all)),
+                n => {
+                    *self.warm.lock().unwrap() = true;
+                    return Ok(if n == 1 && any_sure { Found::One(all.remove(0)) } else { Found::Several(all) });
+                }
             }
         }
+        *self.warm.lock().unwrap() = true;
         Ok(Found::Nobody)
-    }
-
-    async fn search(&self, path: &str, fields: &str, query: &str) -> Result<Value, Problem> {
-        let q = Url::parse_with_params("http://q", [("query", query), ("readMask", fields), ("pageSize", "30")]).ok().and_then(|u| u.query().map(str::to_string)).ok_or(Problem::Unexpected)?;
-        Ok(self.call("contacts", &self.people, Method::GET, &format!("{path}?{q}"), "", vec![]).await?)
     }
 }

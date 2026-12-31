@@ -1,9 +1,12 @@
-//! Gmail and Google's contacts (docs/milestones/m5-plan.md, D-064 to D-070). Nothing here decides whether an email may
-//! go out: that is the person's click, asked for by the agent. This part makes sure that what goes out is what was
-//! approved, and says honestly what became of it.
+//! Gmail and Google's contacts, through Google's own servers for AI programs (docs/milestones/m5-plan.md, D-064 to D-072).
+//! Nothing here decides whether an email may go out: that is the person's click, asked for by the agent. This part makes
+//! sure that what goes out is what was approved, and says honestly what became of it.
 pub mod account;
 pub mod mail;
 pub mod people;
+pub mod server;
+pub mod settings;
+pub mod trial;
 #[cfg(test)]
 mod standin;
 #[cfg(test)]
@@ -24,7 +27,7 @@ pub struct Google {
     pub slot: String,
     /// How long to wait for an answer; more for a large email.
     pub patience: Duration,
-    /// How long Google may need to finish something it has not answered for.
+    /// How long Google may need to have the contacts ready for the very first search.
     pub settle: Duration,
 }
 
@@ -33,7 +36,7 @@ impl Google {
         Google {
             signin: "https://accounts.google.com/o/oauth2/v2/auth".into(),
             tokens: "https://oauth2.googleapis.com".into(),
-            mail: "https://gmail.googleapis.com".into(),
+            mail: "https://gmailmcp.googleapis.com".into(),
             people: "https://people.googleapis.com".into(),
             slot: "google".into(),
             patience: Duration::from_secs(30),
@@ -50,14 +53,16 @@ pub enum Problem {
     /// The two codes of the registration.
     Codes,
     Declined,
+    /// The person said no to Google's own question before an email.
+    SaidNo,
     NoPermission,
     NoContacts,
     NotSwitchedOn,
+    /// The registration was made without the tick for AI programs.
+    NotAgent,
     Browser,
     TooLate,
     Storage,
-    Gone,
-    Differs,
     Limit,
     Busy,
     Offline,
@@ -74,14 +79,14 @@ impl std::fmt::Display for Problem {
             Problem::SignIn => "Google no longer accepts this sign-in. Sign in to Gmail again in Settings.",
             Problem::Codes => "Google did not accept the two codes. Check that both are complete and belong together.",
             Problem::Declined => "You did not allow it on Google’s page, so Gmail is not connected.",
-            Problem::NoPermission => "The permission for drafts was not ticked on Google’s page. EsyPilot needs it to write emails.",
+            Problem::SaidNo => "You did not allow it when Google asked.",
+            Problem::NoPermission => "Sending and drafts were not both ticked on Google’s page. EsyPilot needs both to write emails.",
             Problem::NoContacts => "EsyPilot may not look at your Google contacts. Type the email address instead.",
-            Problem::NotSwitchedOn => "Google says a service is not switched on for your registration: “Gmail API” or “People API”.",
+            Problem::NotSwitchedOn => "Google says a service is not switched on for your registration.",
+            Problem::NotAgent => "Google does not accept your registration for AI programs. Tick “Use this client for an AI-powered agent” there.",
             Problem::Browser => "The sign-in page could not be opened.",
             Problem::TooLate => "The sign-in took longer than five minutes. Start it again.",
             Problem::Storage => "Windows Credential Manager could not be used, so the sign-in was not kept.",
-            Problem::Gone => "This draft is no longer in Gmail.",
-            Problem::Differs => "Gmail did not keep the draft as it was written, so EsyPilot will not send it. It is in your drafts.",
             Problem::Limit => "This Gmail account has reached a limit at Google. Try again later.",
             Problem::Busy => "Google is busy. Try again in a moment.",
             Problem::Offline => "EsyPilot could not reach Google. Check the internet connection.",
@@ -106,35 +111,44 @@ impl From<Fail> for Problem {
     }
 }
 
-/// Google's word for an error: `{"error": "invalid_grant"}` from the sign-in, a reason inside `error` from the rest.
-/// Its messages are left alone, since they can quote what was sent.
+/// Google's word for an error: `{"error": "invalid_grant"}` from the sign-in; from its servers for AI programs a
+/// reason in `google.com/error`, which may be missing, or only a sentence. A sentence can quote what was sent, so it is
+/// looked at but never passed on.
 fn read_error(v: &Value) -> (Option<Kind>, String) {
-    let e = &v["error"];
+    let e = if v["error"].is_null() { &v["result"]["_meta"]["google.com/error"] } else { &v["error"] };
     let detail = e["details"].as_array().into_iter().flatten().find_map(|d| d["reason"].as_str());
-    let words = [e.as_str(), detail, e["errors"][0]["reason"].as_str(), e["status"].as_str()];
-    (None, words.into_iter().flatten().next().unwrap_or_default().into())
+    let text = v["result"]["content"][0]["text"].as_str().or(e["message"].as_str()).unwrap_or_default();
+    let known = [("declined the confirmation request", "UserDeniedAction"), ("has not been used in project", "SERVICE_DISABLED"), ("it is disabled", "SERVICE_DISABLED"), ("administrator has blocked", "AdminPolicyBlock")];
+    let known = known.iter().find(|k| text.contains(k.0)).map(|k| k.1);
+    let code = e["code"].as_i64().map(|c| c.to_string());
+    let words = [e.as_str(), detail, known, e["status"].as_str(), code.as_deref()];
+    let first = words.into_iter().flatten().next().unwrap_or_default();
+    (None, first.into())
 }
 
 fn fail(what: &str, e: Error) -> Fail {
     warn!("gmail, {what}: {:?} ({})", e.kind, e.detail);
     let (status, word) = e.said.as_ref().map_or((0, ""), |(s, w)| (*s, w.as_str()));
     let problem = match (status, word) {
-        (_, "invalid_grant") | (401, "authError" | "UNAUTHENTICATED" | "ACCESS_TOKEN_EXPIRED" | "CREDENTIALS_MISSING") => Problem::SignIn,
+        (_, "UserDeniedAction") => Problem::SaidNo,
+        (_, "invalid_grant") => Problem::SignIn,
         (_, "invalid_client" | "unauthorized_client" | "deleted_client") => Problem::Codes,
-        (_, "accessNotConfigured" | "SERVICE_DISABLED") => Problem::NotSwitchedOn,
-        (429, _) | (403, "dailyLimitExceeded" | "rateLimitExceeded" | "userRateLimitExceeded" | "RATE_LIMIT_EXCEEDED") => Problem::Limit,
+        (_, "SERVICE_DISABLED") => Problem::NotSwitchedOn,
+        (_, "AdminPolicyBlock") => Problem::Rejected,
+        (429, _) => Problem::Limit,
         (401, _) => Problem::SignIn,
         (403, _) => Problem::NoPermission,
-        (404, _) => Problem::Gone,
         (408 | 500.., _) => Problem::Busy,
         (400..=499, _) => Problem::Rejected,
         _ => match e.kind {
             Kind::Network => Problem::Offline,
             Kind::Silent => Problem::Silent,
+            Kind::Rejected => Problem::Rejected,
             _ => Problem::Unexpected,
         },
     };
-    Fail { problem, refused: (400..=499).contains(&status) && status != 408 }
+    let told = matches!(word, "UserDeniedAction" | "SERVICE_DISABLED" | "AdminPolicyBlock");
+    Fail { problem, refused: told || (400..=499).contains(&status) && status != 408 }
 }
 
 /// 256 random bits, in letters that may stand in an address.
