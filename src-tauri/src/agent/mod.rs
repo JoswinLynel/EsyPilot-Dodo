@@ -15,6 +15,8 @@ pub use live::{behind as behind_test, on_the_way as on_the_way_test, run as tool
 #[cfg(test)]
 mod email_tests;
 #[cfg(test)]
+mod email_trial;
+#[cfg(test)]
 mod tests;
 
 use crate::gateway::{self, ToolCall, ToolResult, Usage};

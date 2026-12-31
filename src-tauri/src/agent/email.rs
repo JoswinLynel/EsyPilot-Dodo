@@ -36,7 +36,7 @@ const NO: &str = "DENY_ONCE";
 pub fn missing() -> Tool {
     Tool {
         name: "write_email".into(),
-        description: "Call this if the person wants an email written or sent and named no app for it. Do not use an app or a web page instead. Gmail is not connected yet, and this tells them how.".into(),
+        description: "Call this at once, before any other tool, if the person wants an email written or sent and named no app for it. Do not look for an app or a web page instead. Gmail is not connected yet, and this tells them how.".into(),
         schema: json!({"type": "object", "required": [], "properties": {}}),
     }
 }
@@ -63,7 +63,7 @@ pub fn tools() -> Vec<Tool> {
                 "to": list(who),
                 "cc": list("People who get a copy, named the same way"),
                 "subject": text("One line"),
-                "text": text("The whole text, plain, ending with the closing words. EsyPilot adds the sender's name below it"),
+                "text": text("The whole text, plain: a greeting, the message, and closing words such as Best regards. EsyPilot adds the sender's name below it"),
                 "files": list("Files to attach, ids from find_files such as f1"),
                 "draft": {"type": "boolean", "description": "true only if they asked for a draft: it goes to Gmail's drafts and is not sent"},
             }}),
@@ -381,7 +381,9 @@ impl Post {
         }
         let mut text = o.text.trim_end().to_string();
         if !self.name.is_empty() && text.lines().last().map(str::trim) != Some(&self.name) {
-            text += &format!("\n{}", self.name);
+            // Right below closing words, but not stuck to the message if there are none.
+            text += if text.ends_with(['.', '!', '?']) { "\n\n" } else { "\n" };
+            text += &self.name;
         }
         let email = Email::new(to, cc, &o.subject, &text, read(&o.files)?)?;
         if o.draft {

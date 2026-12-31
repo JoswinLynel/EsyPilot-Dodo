@@ -11,9 +11,9 @@ use crate::gmail::tests::{connected, trial, Trial};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-const MOSS: &str = "cecilia.moss@example.com";
-const HART: &str = "c.hart@example.net";
-const BEN: &str = "ben.archer@example.com";
+pub(super) const MOSS: &str = "cecilia.moss@example.com";
+pub(super) const HART: &str = "c.hart@example.net";
+pub(super) const BEN: &str = "ben.archer@example.com";
 const TEXT: &str = "Hi Cecilia,\n\nthe meeting moves to Friday at ten.\n\nBest wishes";
 
 type Calls = Vec<(&'static str, Value)>;
@@ -108,7 +108,7 @@ fn steps(r: &Run) -> String {
     r.view.steps.iter().map(|s| format!("{} ({})", s.what, s.state)).collect::<Vec<_>>().join(", ")
 }
 
-fn start_up() -> (std::sync::MutexGuard<'static, ()>, Trial) {
+pub(super) fn start_up() -> (std::sync::MutexGuard<'static, ()>, Trial) {
     let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let t = trial();
     connected(&t);
@@ -232,7 +232,7 @@ fn words_never_send_and_a_change_is_shown_again() {
     let titles: Vec<_> = r.cards.iter().map(|c| c.title.as_str()).collect();
     assert_eq!(titles, ["Send this email?", "Send this email?", "Send the new version?", "Google asks once more"]);
     assert!(r.cards[0].note.is_empty() && r.cards[1].note.starts_with("Saying it does not send it."));
-    assert_eq!(r.cards[2].mail.as_ref().unwrap().text, "Shorter.\nSam Reed");
+    assert_eq!(r.cards[2].mail.as_ref().unwrap().text, "Shorter.\n\nSam Reed", "without closing words the name stands apart");
     assert!(r.told.contains("Make it shorter") && r.view.state == State::Done && sent(&t) == 1);
     for (words, plain) in [("Send it", true), ("yes please", true), ("OK, go ahead and send that email now", true), ("don't send it", false), ("send it to Ben too", false), ("no", false), ("", true)] {
         assert_eq!(rules::means_send(words), plain, "{words}");
