@@ -207,7 +207,7 @@ Found on the way, and fixed: the browser part inside EsyPilot kept what was type
 
 Without an account, Google's server showed two things its guide does not say: it wants the name of the tool in two extra headers, and its public description lists the narrow permissions of section 4.
 
-Google's question is drawn on the canvas, page "Gmail", boards 29 and 30, and waits for the owner. It is built in step 5.
+Google's question is drawn on the canvas, page "Gmail", boards 29 and 30, approved by the owner on 31 December 2026. It is built in step 5.
 
 **Exit criteria**
 - The owner does these by voice, three times each: an email to "Cecilia" when there are two; an email with the latest PDF in Downloads attached; a draft that is not sent.
