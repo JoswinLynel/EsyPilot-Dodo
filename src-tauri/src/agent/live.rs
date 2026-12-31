@@ -206,6 +206,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
         }
         Check::Go(w) | Check::Refuse(w) => format!("did not ask: {w}"),
         Check::Choose(c) => format!("asked who: {}", c.title),
+        Check::Ends { told, .. } => format!("ended: {told}"),
     };
     let status = holds(&fx, "status");
     add("agent_yes_refused_at_the_last_moment", Some(outcome.contains("changed after you approved") && status == "Waiting"), format!("{outcome:?}; status {status:?}"));

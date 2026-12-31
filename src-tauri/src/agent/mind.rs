@@ -98,7 +98,7 @@ mod tests {
             assert_eq!(one[part], two[part], "{part}");
         }
         assert_eq!((&one["store"], &one["generation_config"]["thinking_level"]), (&false.into(), &"low".into()));
-        assert_eq!(one["tools"].as_array().unwrap().len(), 20);
+        assert_eq!(one["tools"].as_array().unwrap().len(), 21);
         let (before, after) = (one["input"].as_array().unwrap(), two["input"].as_array().unwrap());
         assert_eq!(after[..before.len()], before[..]);
         assert!(after.last().unwrap().to_string().contains("Result text"));

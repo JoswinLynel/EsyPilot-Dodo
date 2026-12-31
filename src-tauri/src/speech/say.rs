@@ -27,7 +27,8 @@ fn line(v: &View) -> Option<String> {
         State::Question => short(&v.note, "EsyPilot has a question. It is in the panel."),
         State::Approval => short(&v.ask.as_ref()?.title, "EsyPilot needs your OK."),
         State::Paused => short(&v.ask.as_ref().filter(|a| !a.title.is_empty())?.title, "EsyPilot needs you."), // no title: the person paused it
-        State::Done => short(&v.note, "Done. The answer is in the panel."),
+        State::Done => short(if v.told.is_empty() { &v.note } else { &v.told }, "Done. The answer is in the panel."),
+        State::Failed if v.help.is_some() => format!("{} {}", if v.unsure { "Not confirmed." } else { "Not finished." }, short(&v.note, "The panel says why.")),
         State::Failed if v.unsure => "Not confirmed. Please check the last step in the app.".into(),
         // The model's words come first and can sound like success; EsyPilot's own line is last.
         State::Failed if last.starts_with("Not ") => short(last, "Not finished. The panel says why."),

@@ -177,16 +177,17 @@ function App() {
   const [error, setError] = useState("");
   const [provider, setProvider] = useState<Provider | null>(null);
   const [gmail, setGmail] = useState<Gmail | null>(null);
-  const [toProvider, setToProvider] = useState(0);
-  const openProvider = () => { setPage("settings"); setToProvider((n) => n + 1); };
-  useEffect(() => { if (toProvider) document.getElementById("ai")?.focus(); }, [toProvider, !!provider && !!state]);
+  const [goTo, setGoTo] = useState({ card: "", n: 0 });
+  const openCard = (card: "ai" | "email") => { setPage("settings"); setGoTo((g) => ({ card, n: g.n + 1 })); };
+  const openProvider = () => openCard("ai");
+  useEffect(() => { if (goTo.n) document.getElementById(goTo.card)?.focus(); }, [goTo, !!provider && !!state && !!gmail]);
   useEffect(() => {
     appState().then(setState);
     providerState().then(setProvider);
     gmailState().then(setGmail);
     const un: Promise<() => void>[] = [listen<AppState>("settings", (e) => setState(e.payload)), listen<Provider>("provider", (e) => setProvider(e.payload)), listen<Gmail>("gmail", (e) => setGmail(e.payload))];
     // The panel can send the person here: as the address of a new window, or as a message to an open one.
-    const go = (place: string) => { if (place === "key") openProvider(); else if (place === "settings") setPage("settings"); };
+    const go = (place: string) => { if (place === "key") openProvider(); else if (place === "email") openCard("email"); else if (place === "settings") setPage("settings"); };
     go(location.hash.slice(1));
     un.push(listen<string>("go", (e) => go(e.payload)));
     return () => un.forEach((u) => u.then((f) => f()));

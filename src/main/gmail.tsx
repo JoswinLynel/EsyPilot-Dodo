@@ -84,7 +84,7 @@ export function GmailCard({ g, set }: { g: Gmail; set: (g: Gmail) => void }) {
 
   return (
     <section className="card ai" aria-labelledby="email">
-      <div className="card-head"><h2 id="email" className="card-title">Email</h2></div>
+      <div className="card-head"><h2 id="email" className="card-title" tabIndex={-1}>Email</h2></div>
       <p className="small ai-note">EsyPilot writes emails for your Gmail account and sends one only after you click Send.</p>
       <div className="provider" role="group" aria-label="Gmail">
         <div className="provider-head">

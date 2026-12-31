@@ -3,7 +3,7 @@
 //! contacts reaches the model (D-066). Sending needs the person's yes to exactly this email (D-068).
 use super::rules::{self, NO_ADDRESS};
 use super::tools::{named, SEND};
-use super::{Card, Check, Letter, Meant, Outcome, Said};
+use super::{Card, Check, Help, Letter, Meant, Outcome, Said};
 use crate::gateway::{Tool, ToolCall};
 use crate::gmail::account::Account;
 use crate::gmail::mail::{Email, File, Sent, MAX_FILES};
@@ -20,6 +20,7 @@ use crate::gateway::unless_stopped;
 
 const WRITE: &str = "Write the email";
 const DRAFT: &str = "Put a draft into Gmail";
+/// The panel shows this step as "Send the email: you kept it as a draft" (src/dodo/panel.tsx).
 const KEEP: &str = "Keep the email as a draft";
 const FINAL: &str = "Once sent, it can’t be called back.";
 const SPOKEN: &str = "Saying it does not send it. Click Send when you have read it.";
@@ -30,6 +31,24 @@ pub const CLOSED: &str = "EsyPilot closed while the email was being sent, so I d
 const LOST_DRAFT: &str = "I don’t know whether the draft is in Gmail, because Google’s answer got lost. Look there under Drafts.";
 const ONCE: &str = "ALLOW_ONCE";
 const NO: &str = "DENY_ONCE";
+
+/// While Gmail is not connected: one tool whose only effect is that the person is told so.
+pub fn missing() -> Tool {
+    Tool {
+        name: "write_email".into(),
+        description: "Call this if the person wants an email written or sent and named no app for it. Do not use an app or a web page instead. Gmail is not connected yet, and this tells them how.".into(),
+        schema: json!({"type": "object", "required": [], "properties": {}}),
+    }
+}
+
+/// What the person is told then, and when the sign-in has ended.
+pub fn unready(help: Help) -> String {
+    let why = match help {
+        Help::Connect => "EsyPilot needs your Gmail account to write emails. Connect it in Settings",
+        _ => "Google no longer accepts EsyPilot’s sign-in to your Gmail. Sign in again in Settings",
+    };
+    format!("{why}, then send your request again. It is still in the box.")
+}
 
 /// Offered only while Gmail is connected.
 pub fn tools() -> Vec<Tool> {
@@ -71,6 +90,8 @@ struct Doubt {
     title: String,
     why: String,
     people: Vec<Person>,
+    /// Why the same question is back.
+    note: String,
 }
 
 struct Written {
@@ -133,11 +154,16 @@ pub struct Post {
     keep: bool,
     /// Said on the card, above the email.
     note: String,
+    /// Whom this task's emails went to.
+    sent: Vec<String>,
+    drafts: bool,
+    /// Hears of a problem that only Settings can solve.
+    ended: Box<dyn Fn(Problem) + Send>,
 }
 
 impl Post {
-    pub fn new(account: Arc<Account>, from: String, name: String) -> Self {
-        Post { account, from, name, people: HashMap::new(), asking: String::new(), written: None, google: None, pick: None, keep: false, note: String::new() }
+    pub fn new(account: Arc<Account>, from: String, name: String, ended: impl Fn(Problem) + Send + 'static) -> Self {
+        Post { sent: vec![], drafts: false, ended: Box::new(ended), account, from, name, people: HashMap::new(), asking: String::new(), written: None, google: None, pick: None, keep: false, note: String::new() }
     }
 
     pub fn check(&mut self, call: &ToolCall, around: &Around) -> Result<Check, String> {
@@ -148,7 +174,7 @@ impl Post {
         match self.unknown(&order) {
             Some((name, Some(d))) => {
                 let picks = d.people.iter().map(|p| (p.name.clone(), p.address.clone())).collect();
-                let card = Card { title: d.title.clone(), why: d.why.clone(), picks, kept: "Choose who gets the email".into(), ..Card::default() };
+                let card = Card { title: d.title.clone(), why: d.why.clone(), note: d.note.clone(), picks, kept: "Choose who gets the email".into(), ..Card::default() };
                 self.asking = key(name);
                 Ok(Check::Choose(card))
             }
@@ -191,7 +217,7 @@ impl Post {
                 let (yes, no) = yes.zip(no).ok_or("Google asked something EsyPilot cannot show, so the email was not sent.")?;
                 Card {
                     title: "Google asks once more".into(),
-                    why: "You clicked Send. Google wants your yes too before it sends to anyone but you. Without your yes it is not sent.".into(),
+                    why: "You clicked Send. Google wants your yes too before it sends to anyone but you.".into(),
                     holds: vec![(q.title.clone(), q.message.clone())],
                     yes: yes.1.clone(),
                     no: no.1.clone(),
@@ -271,7 +297,7 @@ impl Post {
             Said::Pick(n) if *n < d.people.len() => Look::Known(d.people.swap_remove(*n)),
             Said::Words(w) if w.contains('@') => match &rules::addresses(w)[..] {
                 [a] if valid(a) => Look::Known(Person { name: String::new(), address: a.clone() }),
-                _ => Look::Ask(Doubt { why: "That is not one complete email address.".into(), ..d }),
+                _ => Look::Ask(Doubt { note: "That is not one complete email address.".into(), ..d }),
             },
             Said::Words(w) => {
                 let asked = words(w);
@@ -280,7 +306,7 @@ impl Post {
                     _ if asked.is_empty() => Look::Ask(d),
                     [one] => Look::Known(one.clone()),
                     [] => Look::Find(w.chars().take(100).collect(), d.people),
-                    _ => Look::Ask(Doubt { why: "More than one fits. Choose one of them.".into(), ..d }),
+                    _ => Look::Ask(Doubt { note: "More than one fits. Choose one of them.".into(), ..d }),
                 }
             }
             _ => return,
@@ -309,7 +335,7 @@ impl Post {
             return Outcome::Failed { short: "Stopped.".into(), content: "Stopped.".into() };
         };
         let shown = named(&asked, 60);
-        let doubt = |title: String, why: String, people: Vec<Person>| Look::Ask(Doubt { title, why, people });
+        let doubt = |title: String, why: String, people: Vec<Person>| Look::Ask(Doubt { title, why, people, note: String::new() });
         let nobody = |why: String| doubt(if before.is_empty() { format!("What is {shown}’s email address?") } else { format!("Who is {}?", named(name, 60)) }, why, before.clone());
         let look = match found {
             Ok(Found::One(p)) if theirs => Look::Known(p),
@@ -319,7 +345,7 @@ impl Post {
             Ok(Found::Several(p)) => doubt(format!("Which {shown}?"), "From your Google contacts. The AI gets the name you choose, not the address.".into(), p),
             Ok(Found::Nobody) => nobody(format!("There is no {shown} in your contacts.")),
             Err(Problem::NoContacts) => nobody(Problem::NoContacts.to_string()),
-            Err(p) if over(p) => return Outcome::Ends { short: "Google did not accept the sign-in.".into(), told: p.to_string(), unsure: false },
+            Err(p) if over(p) => return self.end(p, "Google did not accept the sign-in.", ""),
             Err(p) => return Outcome::Failed { short: "The contacts could not be asked.".into(), content: p.to_string() },
         };
         let short = if matches!(look, Look::Known(_)) { "Found." } else { "Not clear who is meant." };
@@ -368,11 +394,13 @@ impl Post {
         Ok(Outcome::Done { short: "Written.".into(), content: format!("The email is written, but not sent. Use send_email now.\n{}", (around.quote)(&whom)), verified: None })
     }
 
-    fn draft(&self, email: &Email, told: &str) -> Outcome {
-        match block_on(self.account.keep_draft(email)) {
+    fn draft(&mut self, email: &Email, told: &str) -> Outcome {
+        let kept = block_on(self.account.keep_draft(email));
+        self.drafts |= matches!(kept, Ok(true));
+        match kept {
             Ok(true) => Outcome::Done { short: "In Gmail under Drafts.".into(), content: told.into(), verified: Some(true) },
-            Ok(false) => Outcome::Ends { short: LOST_DRAFT.into(), told: LOST_DRAFT.into(), unsure: true },
-            Err(p) if over(p) => Outcome::Ends { short: "Google did not accept it.".into(), told: format!("The draft was not made. {p}"), unsure: false },
+            Ok(false) => Outcome::Ends { short: LOST_DRAFT.into(), told: LOST_DRAFT.into(), unsure: true, help: Help::Gmail },
+            Err(p) if over(p) => self.end(p, "Google did not accept it.", "The draft was not made. "),
             Err(p) => Outcome::Failed { short: "Google did not take it.".into(), content: format!("The draft was not made. {p}") },
         }
     }
@@ -401,6 +429,7 @@ impl Post {
         self.note.clear();
         match block_on(self.account.send(&w.email, answer)) {
             Sent::Yes => {
+                self.sent.push(whom(w.email.to()));
                 self.written = None;
                 Outcome::Done { short: "Sent.".into(), content: "The email was sent. Google has taken it; whether it arrives is not known.".into(), verified: Some(true) }
             }
@@ -410,7 +439,7 @@ impl Post {
             }
             Sent::No(p) if over(p) => {
                 self.written = None;
-                Outcome::Ends { short: "Not sent.".into(), told: format!("The email was not sent. {p}"), unsure: false }
+                self.end(p, "Not sent.", "The email was not sent. ")
             }
             Sent::No(p) => {
                 self.note = format!("{REFUSED} {p}");
@@ -418,9 +447,28 @@ impl Post {
             }
             Sent::Unknown | Sent::Already => {
                 self.written = None;
-                Outcome::Ends { short: "It is not known whether it was sent.".into(), told: LOST.into(), unsure: true }
+                Outcome::Ends { short: "It is not known whether it was sent.".into(), told: LOST.into(), unsure: true, help: Help::Gmail }
             }
         }
+    }
+
+    /// The task cannot go on before the person has been to Settings.
+    fn end(&self, p: Problem, short: &str, first: &str) -> Outcome {
+        (self.ended)(p);
+        let (why, help) = if p == Problem::SignIn { (unready(Help::SignIn), Help::SignIn) } else { (p.to_string(), Help::Settings) };
+        Outcome::Ends { short: short.into(), told: format!("{first}{why}"), unsure: false, help }
+    }
+
+    /// What became of this task's emails, for the person only.
+    pub fn told(&self) -> String {
+        let mut t: String = self.sent.iter().map(|w| format!("The email to {w} was sent. ")).collect();
+        t += match (self.sent.is_empty(), self.drafts) {
+            (false, false) => "If the address is wrong, a notice comes back to your Gmail inbox.",
+            (false, true) => "Another one is in your Gmail drafts and was not sent.",
+            (true, true) => "The email is in your Gmail drafts. Nothing was sent.",
+            (true, false) => "",
+        };
+        t
     }
 
     /// What is left undone if the task ends now.
@@ -439,6 +487,17 @@ fn over(p: Problem) -> bool {
 /// Google's choices besides "once" and "no".
 fn others(q: &Question) -> impl Iterator<Item = &(String, String)> {
     q.choices.iter().filter(|c| c.0 != ONCE && c.0 != NO)
+}
+
+/// The people an email went to, for the person.
+fn whom(to: &[Person]) -> String {
+    let name = |p: &Person| if p.name.trim().is_empty() { p.address.clone() } else { named(&p.name, 60) };
+    match to {
+        [a] => name(a),
+        [a, b] => format!("{} and {}", name(a), name(b)),
+        [a, rest @ ..] => format!("{} and {} others", name(a), rest.len()),
+        [] => String::new(),
+    }
 }
 
 fn key(name: &str) -> String {

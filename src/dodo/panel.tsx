@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { panelOpen, taskAnswer, taskPause, taskStart, taskStop, type AppState, type Card, type Mood, type Said, type Step, type Task } from "../shared/api";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { panelOpen, taskAnswer, taskPause, taskStart, taskStop, type AppState, type Card, type Letter, type Mood, type Said, type Step, type Task } from "../shared/api";
 import { Face } from "./view";
 
 export const ended = (t: Task) => ["done", "failed", "cancelled", "interrupted"].includes(t.state);
@@ -11,6 +11,7 @@ export function word(t: Task | null, mood: Mood): [string, boolean] {
   if (mood === "listening") return ["Listening", false];
   if (mood === "hearing") return ["One moment", false];
   if (!t) return [mood === "stopped" ? "Stopped" : "Ready", false];
+  if (t.sending) return ["Sending", false];
   if (t.stopping) return ["Stopping", false];
   if (t.pausing) return ["Pausing", false];
   switch (t.state) {
@@ -53,7 +54,7 @@ const when = (ms: number) => {
 function under(t: Task, gone: number) {
   if (t.state === "interrupted") return t.closed_ms ? when(t.closed_ms) : "Before EsyPilot was started again";
   if (ended(t)) {
-    const n = t.steps.filter((s) => s.state !== "said no" && s.state !== "not started").length;
+    const n = t.steps.filter((s) => s.state !== "said no" && s.state !== "not started" && s.what !== KEPT).length;
     return `${clock(t.work_ms)}, ${n === 0 ? "no steps" : n === 1 ? "1 step" : `${n} steps`}`;
   }
   if (t.state === "paused" && !t.ask?.needs_you) return `${clock(t.work_ms)} so far`;
@@ -66,11 +67,13 @@ function Svg({ d }: { d: string }) {
 }
 
 type Mark = { kind: "" | "now" | "ask" | "no" | "wait"; text: string; note?: string };
+/** The engine's name for this step (src-tauri/src/agent/email.rs): what the person sees is the email that did not go out. */
+const KEPT = "Keep the email as a draft";
 const spoken = { "": ", done", now: ", happening now", ask: ", needs you", no: "", wait: ", not yet" };
 
 function mark(s: Step, t: Task): Mark {
   switch (s.state) {
-    case "done": return { kind: "", text: s.what };
+    case "done": return s.what === KEPT ? { kind: "wait", text: "Send the email", note: "You kept it as a draft" } : { kind: "", text: s.what };
     case "acting": return { kind: "now", text: s.what };
     case "failed": return { kind: "no", text: s.what, note: s.failed > 1 ? `Did not work, tried ${s.failed === 2 ? "twice" : `${s.failed} times`}` : "Did not work" };
     case "stopped": return { kind: "no", text: s.what, note: "Stopped part-way" };
@@ -83,24 +86,31 @@ function mark(s: Step, t: Task): Mark {
 
 /** What was done comes from the engine; what is still to do is the model's plan and never carries a filled dot. */
 function trail(t: Task): Mark[] {
-  const done = t.steps.map((s) => mark(s, t));
+  // A step that was tried again shows once, with how it went the last time.
+  const done = t.steps.filter((s, i) => s.state !== "not started" || t.steps[i + 1]?.what !== s.what).map((s) => mark(s, t));
   if (ended(t)) return done;
   const plan = t.plan.map((text) => ({ kind: "wait" as const, text }));
   const busy = done.at(-1)?.kind === "now";
-  if (t.state === "approval") return [...done, { kind: "ask", text: t.ask?.kept ?? "" }];
+  if (t.state === "approval") {
+    const same = t.steps.at(-1); // Google asked before it did this step, so it is on the card again
+    return [...(same?.state === "not started" && same.what === t.ask?.kept ? done.slice(0, -1) : done), { kind: "ask", text: t.ask?.kept ?? "" }];
+  }
+  if (t.state === "question" && t.ask && done.length) return [...done.slice(0, -1), { kind: "ask", text: done.at(-1)!.text }];
   if (t.state === "question") return plan.length ? [...done, { ...plan[0], kind: "ask" }] : done;
   if (t.state === "paused") return t.ask?.title && done.at(-1)?.kind ? done : [...done, ...plan];
-  return busy ? [...done, ...plan.slice(1)] : plan.length ? [...done, { ...plan[0], kind: "now" }, ...plan.slice(1)] : done;
+  return busy ? [...done, ...plan.slice(1).filter((p) => p.text !== done.at(-1)!.text)] : plan.length ? [...done, { ...plan[0], kind: "now" }, ...plan.slice(1)] : done;
 }
 
+/** `keep`: how many of the done steps stay in view. 0: none at all, also not the one the card is about. */
 function Steps({ marks, keep }: { marks: Mark[]; keep: number }) {
   const [all, setAll] = useState(false);
   const done = marks.filter((m) => m.kind !== "wait" || m.note).length;
-  const hide = all || done <= keep + 1 ? 0 : done - keep;
-  if (!marks.length) return null;
+  const hide = all ? 0 : !keep ? marks.length : done <= keep + 1 ? 0 : done - keep;
+  const earlier = keep ? hide : done - 1;
+  if (!marks.length || (hide && !earlier)) return null;
   return (
     <ol className="steps" aria-label="Steps">
-      {hide > 0 && <li className="more"><button onClick={() => setAll(true)}>Show {hide} earlier steps</button></li>}
+      {hide > 0 && <li className="more"><button onClick={() => setAll(true)}>Show {earlier} earlier {earlier === 1 ? "step" : "steps"}</button></li>}
       {marks.slice(hide).map((m, i) => (
         <li key={hide + i} className={m.kind}>{m.text}<span className="sr-only">{m.note ? ", " : spoken[m.kind]}</span>{m.note && <span className="small">{m.note}</span>}</li>
       ))}
@@ -127,24 +137,72 @@ function Type({ label, start = "", send, off, take }: { label: string; start?: s
   );
 }
 
-/** Buttons that count only once the card has been up for a moment: a double click on the last card must not answer this one. */
-function Answers({ card, n }: { card: Card; n: number }) {
+/** Buttons that count only once they have been up for a moment: a double click on the last card must not answer this one. */
+function useAnswer(n: number) {
   const since = useRef(performance.now());
-  const say = (said: "yes" | "always" | "no") => () => { if (performance.now() - since.current > 500) taskAnswer(n, said); };
+  return (said: "yes" | "always" | "no" | "pick", which?: number) => () => { if (performance.now() - since.current > 500) taskAnswer(n, said, which === undefined ? "" : String(which)); };
+}
+
+/** `change`: the way to say what is wrong with an email. `more`: opens Google's other choices. */
+function Answers({ card, n, change, more, open }: { card: Card; n: number; change: () => void; more: () => void; open: boolean }) {
+  const say = useAnswer(n);
+  const yes = <button className="btn primary" onClick={say("yes")}>{card.yes}</button>;
   return (
     <div className="dock-actions">
-      <button className="btn primary" onClick={say("yes")}>{card.yes}</button>
+      {!card.mail && card.picks.length ? <span className="split">{yes}<button className="btn primary" aria-label="More choices from Google" aria-expanded={open} onClick={more}><Svg d="M6 9l6 6 6-6" /></button></span> : yes}
       {card.permission && <button className="btn" onClick={say("always")}>Always</button>}
+      {card.mail && <><button className="btn" onClick={change}>Change</button>{card.picks.map(([name], i) => <button key={i} className="btn" onClick={say("pick", i)}>{name}</button>)}</>}
       {card.no && <button className="btn" onClick={say("no")}>{card.no}</button>}
     </div>
   );
 }
 
+function Picks({ card, n, arrow }: { card: Card; n: number; arrow?: boolean }) {
+  const say = useAnswer(n);
+  if (!card.picks.length) return null;
+  return (
+    <ul className="picks">
+      {card.picks.map(([name, below], i) => (
+        <li key={i}><button className="pick" onClick={say("pick", i)}><span className="pick-text"><b>{name || below}</b>{name && below && <span>{below}</span>}</span>{arrow && <Svg d="M9 6l6 6-6 6" />}</button></li>
+      ))}
+    </ul>
+  );
+}
+
+/** Whether a box holds more than it shows. */
+function useMore<T extends HTMLElement>(what: unknown) {
+  const box = useRef<T>(null);
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => setMore(box.current!.scrollHeight > box.current!.clientHeight + 1), [what]);
+  return [box, more] as const;
+}
+
+const size = (bytes: number) => bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+
+/** The email, whole and exactly as it goes out: nothing in it is a link, a picture or formatting. */
+function Mail({ m, why }: { m: Letter; why: string }) {
+  const [box, more] = useMore<HTMLDivElement>(m);
+  const people = (all: [string, string][]) => <dd>{all.map(([name, address], i) => <Fragment key={i}><span className="who">{name || address}</span>{name && <span className="addr">{address}</span>}</Fragment>)}</dd>;
+  return (
+    <>
+      <div className="mail" ref={box} role="group" tabIndex={more ? 0 : undefined} aria-label={more ? "The email, scrolls" : "The email"}>
+        <dl>
+          <dt>From</dt><dd>{m.from}</dd>
+          <dt>To</dt>{people(m.to)}
+          {m.cc.length > 0 && <><dt>Copy</dt>{people(m.cc)}</>}
+          <dt>Subject</dt><dd>{m.subject}</dd>
+          {m.files.length > 0 && <><dt>{m.files.length === 1 ? "File" : "Files"}</dt><dd>{m.files.map(([name, bytes], i) => <span key={i}>{name}, {size(bytes)}</span>)}</dd></>}
+        </dl>
+        <div className="letter">{m.text}</div>
+      </div>
+      <p className="small">{more && "Scroll to read all of it. "}{why}</p>
+    </>
+  );
+}
+
 /** Text of an app's window, whole. It scrolls, also by keyboard, and the line under it says so if there is more. */
 function Holds({ holds, why }: { holds: [string, string][]; why: string }) {
-  const box = useRef<HTMLDListElement>(null);
-  const [more, setMore] = useState(false);
-  useLayoutEffect(() => setMore(box.current!.scrollHeight > box.current!.clientHeight + 1), [holds]);
+  const [box, more] = useMore<HTMLDListElement>(holds);
   return (
     <>
       <dl className="holds" ref={box} tabIndex={more ? 0 : undefined} aria-label={more ? "What the window holds, scrolls" : undefined}>
@@ -155,13 +213,30 @@ function Holds({ holds, why }: { holds: [string, string][]; why: string }) {
   );
 }
 
-function Dock({ t, take }: { t: Task; take: () => void }) {
+/** `typing`: the person wants to answer this card in words instead of with its buttons. */
+function Dock({ t, take, typing, type }: { t: Task; take: () => void; typing: boolean; type: (on: boolean) => void }) {
   const a = t.ask;
+  const [open, setOpen] = useState(false);
+  const words = (label: string) => <Type label={label} send={(x) => taskAnswer(t.card, "words", x)} take={take} />;
   let inside: ReactNode, below: ReactNode;
-  if (t.state === "question") {
+  if (t.state === "question" && a) {
+    const several = a.picks.length > 1;
+    inside = <><h2>{a.title}</h2>{a.note && <p className="p-note">{a.note}</p>}{!several && <p className="p-text">{a.why}</p>}<Picks card={a} n={t.card} arrow />{several && <p className="small">{a.why}</p>}</>;
+    below = !a.picks.length ? words("Email address") : typing ? words("Name or email address") : <div className="dock-actions"><button className="btn" onClick={() => type(true)}>Someone else</button></div>;
+  } else if (a?.mail && typing) {
+    inside = <><h2>What should change?</h2><p className="p-text">For example “make it shorter” or “say Friday at eleven”.</p></>;
+    below = <>{words("Your change")}<div className="dock-actions"><button className="btn" onClick={() => type(false)}>Back to the email</button></div></>;
+  } else if (a?.mail) {
+    inside = <><h2>{a.title}</h2>{a.note && <p className="p-note">{a.note}</p>}<Mail m={a.mail} why={a.why} /></>;
+    below = <Answers card={a} n={t.card} change={() => type(true)} more={() => {}} open={false} />;
+  } else if (a?.picks.length) {
+    const [title, text] = a.holds[0] ?? ["", ""];
+    inside = <><h2>{a.title}</h2>{!open && <p className="p-text">{a.why} In its own words:</p>}<div className="said"><b>{title}</b><span>{text.replaceAll("**", "")}</span></div>{!open && <p className="small">Not sent yet. Without your yes it is not sent.</p>}</>;
+    below = <><Answers card={a} n={t.card} change={() => {}} more={() => setOpen(!open)} open={open} />{open && <><Picks card={a} n={t.card} /><p className="small">These only stop Google’s question. EsyPilot still waits for your click on Send, for every email.</p></>}</>;
+  } else if (t.state === "question") {
     const [, first, rest] = /^(.+?[?.!])\s+(.+)$/s.exec(t.note) ?? [null, t.note, ""];
     inside = <><h2>{first}</h2>{rest && <p className="p-text">{rest}</p>}</>;
-    below = <Type label="Your answer" send={(x) => taskAnswer(t.card, "words", x)} take={take} />;
+    below = words("Your answer");
   } else if (a) {
     inside = a.title && (
       <>
@@ -170,7 +245,7 @@ function Dock({ t, take }: { t: Task; take: () => void }) {
         {a.path && <p className="path">{a.path}</p>}
       </>
     );
-    below = <Answers card={a} n={t.card} />;
+    below = <Answers card={a} n={t.card} change={() => {}} more={() => {}} open={false} />;
   }
   return (
     <section className="dock" data-card tabIndex={-1} aria-label={a?.title || (t.state === "question" ? "Question" : "Paused")}>
@@ -180,10 +255,14 @@ function Dock({ t, take }: { t: Task; take: () => void }) {
   );
 }
 
+/** Where the person has to go, and the words on the button. */
+const HELP = { connect: ["email", "Connect Gmail"], sign_in: ["email", "Sign in again"], settings: ["email", "Open Settings"], gmail: ["gmail", "Open Gmail"] } as const;
+
 /** Why a task ended, in EsyPilot's own words where it knows them. */
 function Result({ t }: { t: Task }) {
   const buttons = (first: ReactNode, second?: ReactNode) => <div className="dock-actions">{first}{second}</div>;
-  const go = (page: "settings" | "key" | "credits", label: string, main = true) => <button className={main ? "btn primary" : "btn"} onClick={() => panelOpen(page)}>{label}</button>;
+  const go = (page: Parameters<typeof panelOpen>[0], label: string, main = true) => <button className={main ? "btn primary" : "btn"} onClick={() => panelOpen(page)}>{label}</button>;
+  if (t.help) return <><p className="p-text">{t.note}</p>{buttons(go(HELP[t.help][0], HELP[t.help][1]))}</>;
   if (t.state === "cancelled") return <p className="p-text">No further step was started.{t.steps.some((s) => s.state === "done") && " The steps below are done and stay as they are."}</p>;
   if (t.state === "interrupted") {
     return <p className="p-text">{t.steps.some((s) => s.state === "unknown") ? "EsyPilot closed during the last step, so its result is unknown. Look in the app before you ask again." : "EsyPilot closed before this task was finished. No step was under way."}</p>;
@@ -216,10 +295,12 @@ export function Panel({ state, task, read, said, mood, keys, onHide, take }: { s
   const body = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
   const [again, setAgain] = useState(false);
+  const [typed, setTyped] = useState(0);
   const live = !!task && !ended(task);
   const listening = state.voice && (mood === "listening" || mood === "hearing");
-  const [text, careful] = word(task, mood);
   const card = task && waits(task) ? task.card : 0;
+  const typing = !!card && typed === card;
+  const [text, careful] = typing && !listening ? ["Needs an answer", true] : word(task, mood);
   const back = !!task && (again || (task.state === "failed" && !task.unsure && !saidNo(task)));
 
   useEffect(() => {
@@ -228,6 +309,7 @@ export function Panel({ state, task, read, said, mood, keys, onHide, take }: { s
     return () => clearInterval(every);
   }, [live]);
   useEffect(() => { if (live) setAgain(false); }, [task?.request]);
+  useEffect(() => { if (!card) setTyped(0); }, [card]); // the next task counts its cards from 1 again
 
   // Where the keyboard goes: to the card and never to its buttons, else to the field, else to the panel. Only when the
   // person opened the panel, or when it already has the keyboard and something new came up.
@@ -239,7 +321,7 @@ export function Panel({ state, task, read, said, mood, keys, onHide, take }: { s
   useLayoutEffect(() => { if (live && body.current) body.current.scrollTop = body.current.scrollHeight; }, [task?.steps.length, card]);
 
   const field = live || listening ? "" : `${task?.request}${task?.state}${back}${said?.text}`;
-  useEffect(() => { if (keys && document.hasFocus()) focus(); }, [card, task?.state === "understanding", live, listening, field]);
+  useEffect(() => { if (keys && document.hasFocus()) focus(); }, [card, typing, task?.state === "understanding", live, listening, field]);
 
   const send = (request: string) => taskStart(request, false);
   const marks = task ? trail(task) : [];
@@ -252,8 +334,8 @@ export function Panel({ state, task, read, said, mood, keys, onHide, take }: { s
           <div className="p-word">{careful && <span className="dot careful" aria-hidden="true" />}{text}</div>
           <div className="small num">{listening ? (mood === "listening" ? "Let go when you have finished" : "Turning your speech into text") : task ? under(task, live ? performance.now() - read : 0) : "Nothing running"}</div>
         </div>
-        {live && !waits(task) && !beginning && <button className="p-round" aria-label="Pause" title="Pause" disabled={task.pausing || task.stopping} onClick={() => taskPause()}><Svg d="M9 6v12M15 6v12" /></button>}
-        {live && <button className="btn" disabled={task.stopping} onClick={() => taskStop()}>Stop</button>}
+        {live && !waits(task) && !beginning && !task.sending && <button className="p-round" aria-label="Pause" title="Pause" disabled={task.pausing || task.stopping} onClick={() => taskPause()}><Svg d="M9 6v12M15 6v12" /></button>}
+        {live && !task.sending && <button className="btn" disabled={task.stopping} onClick={() => taskStop()}>Stop</button>}
         <button className="p-round" aria-label="Hide panel" title="Hide panel" onClick={onHide}><Svg d="M6 9l6 6 6-6" /></button>
       </header>
       <div className="p-body" ref={body}>
@@ -268,8 +350,9 @@ export function Panel({ state, task, read, said, mood, keys, onHide, take }: { s
             {said && <p className="p-text" role="status">{said.problem}</p>}
             <h1 className="p-ask">{task.request}</h1>
             {beginning && <p className="small">Heard on this PC. The recording is not kept or sent.</p>}
+            {ended(task) && task.told && <p className="p-text">{task.told}</p>}
             {ended(task) && <Result t={task} />}
-            <Steps key={task.request + live} marks={marks} keep={task.ask?.holds.length ? 2 : 4} />
+            <Steps key={task.request + live} marks={marks} keep={live && task.state === "approval" && !typing && task.ask && (task.ask.mail || task.ask.picks.length) ? 0 : task.ask?.holds.length ? 2 : 4} />
           </>
         ) : (
           <>
@@ -279,8 +362,9 @@ export function Panel({ state, task, read, said, mood, keys, onHide, take }: { s
         )}
       </div>
       {listening ? null
-        : card ? <Dock key={card} t={task!} take={take} />
+        : card ? <Dock key={card} t={task!} take={take} typing={typing} type={(on) => setTyped(on ? card : 0)} />
         : beginning ? <div className="p-foot"><button className="btn" onClick={() => { setAgain(true); taskStop(); }}>Stop and change the words</button></div>
+        : task?.sending ? <div className="p-foot small">The email is with Google and can’t be stopped now.</div>
         : live ? <div className="p-foot small">You can also press <kbd>Esc</kbd> twice to stop.</div>
         : <Type key={field} label={task && !back ? "Type another task" : "Type a task"} start={said?.text || (back ? task!.request : "")} send={send} take={take}
             off={state.tasks === "key" ? "EsyPilot needs a Gemini key before it can do tasks." : state.tasks === "test" ? "Finish the AI setup before you send a task." : undefined} />}

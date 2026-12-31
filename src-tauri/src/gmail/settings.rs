@@ -2,6 +2,8 @@
 //! through `gmail_connect` once, on their way in; a window can never read them back (D-041).
 use super::account::{self, sign_in, Account, Client};
 use super::{visible, Google, Problem};
+use crate::agent::email::Post;
+use crate::agent::Help;
 use crate::{provider, Shared};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,7 @@ use tokio::sync::watch;
 
 const SETUP_PAGE: &str = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
 const CLIENTS_PAGE: &str = "https://console.cloud.google.com/auth/clients";
+const MAIL_PAGE: &str = "https://mail.google.com/";
 const CONNECTIONS_PAGE: &str = "https://myaccount.google.com/connections";
 
 /// What is remembered between runs. The sign-in itself is in Windows Credential Manager.
@@ -120,6 +123,26 @@ fn change(app: &AppHandle, f: impl FnOnce(&mut Live)) -> Result<(), String> {
         warn!("the Gmail settings could not be saved: {e}");
         format!("This could not be saved: {e}")
     })
+}
+
+/// What a task needs to write emails, or what the person has to do in Settings first. The account cannot change while a
+/// task runs (`Busy::start`).
+pub fn post(app: &AppHandle) -> Result<Post, Help> {
+    let s = app.state::<Shared>();
+    let l = s.gmail.lock().unwrap();
+    let (a, from) = l.account.clone().zip(l.kept.address.clone()).ok_or(Help::Connect)?;
+    if l.kept.ended {
+        return Err(Help::SignIn);
+    }
+    let app = app.clone();
+    Ok(Post::new(a, from, l.kept.name.clone(), move |p| {
+        // The Email card says it too, and the next task need not ask Google to know.
+        let _ = change(&app, |l| {
+            l.kept.ended |= matches!(p, Problem::SignIn | Problem::Codes);
+            l.problem = Some(p);
+        });
+        show(&app);
+    }))
 }
 
 /// Marks a step as under way, so that two cannot run at once. The step ends when this is dropped, however it ends.
@@ -291,6 +314,7 @@ pub fn gmail_page(app: AppHandle, page: String) -> Result<(), String> {
         "setup" => SETUP_PAGE.to_string(),
         "clients" => CLIENTS_PAGE.into(),
         "connections" => CONNECTIONS_PAGE.into(),
+        "mail" => MAIL_PAGE.into(), // shortcut: the browser's own account, which may be another one; name it once that confuses somebody
         "signin" => app.state::<Shared>().gmail.lock().unwrap().page.clone().ok_or("EsyPilot is no longer waiting for this page.")?,
         _ => return Err("EsyPilot does not know this page.".into()),
     };

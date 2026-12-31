@@ -65,8 +65,9 @@ pub fn begin(app: &AppHandle, request: &str, heard: bool) -> Result<(), String> 
     if scripted() {
         return agent::show::start(db, request, heard).map(|_| ()).ok_or_else(|| "A task is still running, or this scripted task does not exist.".into());
     }
-    let brain = Quick::new(request, Box::new(provider::mind(app, request)?));
-    let desk = Desk::new(db.clone(), provider::id(), provider::COMPANY);
+    let post = crate::gmail::settings::post(app);
+    let brain = Quick::new(request, Box::new(provider::mind(app, request, post.is_ok())?));
+    let desk = Desk::new(db.clone(), provider::id(), provider::COMPANY).with_post(post);
     agent::start(db, request, heard, Box::new(brain), Box::new(desk), agent::LIMITS).map(|_| ()).ok_or_else(|| "A task is still running, or EsyPilot could not save this one.".into())
 }
 
@@ -105,16 +106,17 @@ pub fn task_dismiss() {
     agent::dismiss();
 }
 
-/// The panel's way to the main window or to the provider's page for credits. Async: making a window inside a command
+/// The panel's way to the main window, to the provider's page for credits or to Gmail. Async: making a window inside a command
 /// that runs on the main thread would hang.
 #[tauri::command]
 pub async fn panel_open(app: AppHandle, page: String) -> Result<(), String> {
     match page.as_str() {
-        "settings" | "key" => {
+        "settings" | "key" | "email" => {
             crate::open_main_at(&app, &page);
             Ok(())
         }
         "credits" => provider::provider_page("billing".into()),
+        "gmail" => crate::gmail::settings::gmail_page(app, "mail".into()),
         _ => Err("EsyPilot does not know this page.".into()),
     }
 }

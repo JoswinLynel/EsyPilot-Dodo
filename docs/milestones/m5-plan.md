@@ -250,6 +250,29 @@ Google's question is drawn on the canvas, page "Gmail", boards 29 and 30, approv
 
 Changed on the way: when EsyPilot cannot even connect to Google, it now says "not sent" instead of "I don't know", because nothing has left the PC. A draft whose answer is lost is "I don't know" as well.
 
+**Step 5, done on 31 December 2026,** with stand-ins for both Google and Gemini. No Gemini credit was used and no real account was touched.
+
+- The panel shows every email state of the approved drawings: choosing a person, the email, "Change", Google's question with its other choices, "Sending", and each way it can end. The app now offers the two tools once Gmail is connected.
+- What became of an email is told in EsyPilot's own words, never in the model's. If a task fails after an email went out, the panel still says that it is out.
+- Where only the person can help, the end of a task has a button for it: "Connect Gmail", "Sign in again", "Open Settings" or "Open Gmail". The request goes back into the field where it can simply be sent again.
+
+| Checked | Result |
+|---|---|
+| Writing and sending in the real app by keyboard alone (`scripts/email-check.mjs`, new) | 122 of 122, 23 pictures. Focus never starts on a button; nothing is cut off, also with very long names; "Yes, send it" as a change sends nothing; killed while sending, it is not sent again |
+| In the same run: what reaches Gemini, the database and the log | No contact's address to Gemini; no address, subject or text in the database or the log |
+| Unit tests | 115 of 115 |
+| Earlier tests on the new build | Provider 85 of 85, panel 128 of 128, Email card 39 of 39, what is sent: all, killed and restarted 8 of 8 |
+| Comparison with the drawings, and unslop's list of signs | Matches, with the differences below; no signs found |
+| Not run | The automation suite, the voice tests (including how these endings sound), paid tasks with Gemini, anything with the real Google |
+
+The new test found one fault, now fixed: after "Change" in one email, a card of the next email could open on "What should change?" instead of the email. Comparing the pictures found another: a step that was tried again showed twice.
+
+Different from the plan and the drawings:
+- Without Gmail the model has 21 tools, not 20. The extra one does nothing but let EsyPilot say that Gmail must be connected first. Without it, the model might look for another way to write the email, such as a web page. Step 6 repeats the old tasks with it.
+- The step is called "Write the email", not "Write the draft", because nothing is put into Gmail before Send (D-072).
+- The card for choosing a person says "The AI gets the name you choose", not "Gemini", because it will be true for OpenAI too.
+- "Open Gmail" opens the browser's own account, which can be another one than the connected one.
+
 ## 10. Decisions, accepted with the plan
 
 D-064, Gmail instead of Outlook, is already the owner's decision.

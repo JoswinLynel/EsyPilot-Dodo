@@ -6,7 +6,6 @@ mod logs;
 mod agent;
 mod automation;
 mod gateway;
-#[allow(dead_code)] // writing and sending are tested, but tasks reach them only from step 4 of Milestone 5
 mod gmail;
 mod keyhook;
 mod overlay;
@@ -350,7 +349,7 @@ pub fn open_main(app: &AppHandle) {
     open_main_at(app, "");
 }
 
-/// `place`: "settings" or "key", or nothing for where it was.
+/// `place`: "settings", "key" or "email", or nothing for where it was.
 pub fn open_main_at(app: &AppHandle, place: &str) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = app.emit_to("main", "go", place);

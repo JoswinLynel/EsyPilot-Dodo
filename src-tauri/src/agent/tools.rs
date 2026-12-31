@@ -3,7 +3,7 @@
 //! The model gets short ids for windows, controls, apps and files, so it can only name what EsyPilot has shown it.
 use super::email::{self, Around, Post};
 use super::rules::{self, Rule};
-use super::{Card, Check, Hands, Meant, Outcome, Said};
+use super::{Card, Check, Hands, Help, Meant, Outcome, Said};
 use crate::automation::apps::{self, App};
 use crate::automation::error::ToolError;
 use crate::automation::permits::{self, Permits};
@@ -64,6 +64,8 @@ pub fn tools(mail: bool) -> Vec<Tool> {
     ];
     if mail {
         all.extend(email::tools());
+    } else {
+        all.push(email::missing());
     }
     all
 }
@@ -136,8 +138,10 @@ pub struct Desk {
     test_windows: Vec<u32>,
     /// Tests with a real model: nothing but the test windows and this folder is used, listed or sent.
     only: Option<PathBuf>,
-    /// Emails, while Gmail is connected.
-    post: Option<Post>,
+    /// Emails, or what the person has to do in Settings before there can be any.
+    post: Result<Post, Help>,
+    /// Something else than an email was done.
+    other: bool,
 }
 
 impl Desk {
@@ -146,7 +150,7 @@ impl Desk {
         let permits = Permits::load(&db.lock().unwrap(), provider);
         Desk {
             db, provider, sent_to, permits, once: Permits::default(), heard: vec![], place: String::new(), installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], opened: None, ours: HashMap::new(),
-            mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None, post: None,
+            mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None, post: Err(Help::Connect), other: false,
         }
     }
 
@@ -162,10 +166,9 @@ impl Desk {
         self.for_test_windows(pids)
     }
 
-    /// With the two email tools, for a connected account.
-    #[allow(dead_code)] // the panel offers them once it can show an email (step 5)
-    pub fn with_post(mut self, post: Post) -> Self {
-        self.post = Some(post);
+    /// With the two email tools if the account is connected.
+    pub fn with_post(mut self, post: Result<Post, Help>) -> Self {
+        self.post = post;
         self
     }
 
@@ -184,14 +187,17 @@ impl Desk {
 
     /// Has the email part do something with what it needs from here. None if this is not one of its calls.
     fn posted<T>(&mut self, call: &ToolCall, f: impl FnOnce(&mut Post, &Around) -> T) -> Option<T> {
-        let mut post = self.post.take_if(|_| matches!(call.name.as_str(), "write_email" | "send_email"))?;
+        if !emails(call) || self.post.is_err() {
+            return None;
+        }
+        let mut post = std::mem::replace(&mut self.post, Err(Help::Connect)).ok()?;
         let done = f(&mut post, &Around {
             heard: &self.heard,
             file: &|id| self.file(id).and_then(|p| self.attachable(&p).map(|()| p)),
             usable: &|p| self.attachable(p),
             quote: &|t| self.quote(t),
         });
-        self.post = Some(post);
+        self.post = Ok(post);
         Some(done)
     }
 
@@ -667,6 +673,9 @@ impl Hands for Desk {
             self.place = "Gmail".into();
             return check.unwrap_or_else(Check::Refuse);
         }
+        if let Some(help) = self.post.as_ref().err().copied().filter(|_| emails(call)) {
+            return Check::Ends { told: email::unready(help), help };
+        }
         let step = self.step(call);
         self.place = match step.as_ref().ok().and_then(Self::window_of) {
             Some(w) => self.app_name(w.hwnd, &apps::identity(w.hwnd)),
@@ -688,7 +697,13 @@ impl Hands for Desk {
     }
 
     fn open(&self) -> Option<&'static str> {
-        self.post.as_ref().and_then(Post::open)
+        self.post.as_ref().ok().and_then(Post::open)
+    }
+
+    fn told(&self) -> (String, bool) {
+        let told = self.post.as_ref().map(Post::told).unwrap_or_default();
+        let all = !told.is_empty() && !self.other;
+        (told, all)
     }
 
     fn place(&self) -> String {
@@ -714,6 +729,7 @@ impl Hands for Desk {
         if let Some(done) = self.posted(call, |p, around| p.act(call, yes, around)) {
             return done;
         }
+        self.other = true;
         let approval = yes.map(|c| Approval::of(c.stamp));
         let r = match self.step(call) {
             Ok(step) => self.run(step, approval.as_ref(), checking),
@@ -725,6 +741,10 @@ impl Hands for Desk {
             e => Outcome::Failed { short: failure(&e).into(), content: words(e) },
         })
     }
+}
+
+fn emails(call: &ToolCall) -> bool {
+    matches!(call.name.as_str(), "write_email" | "send_email")
 }
 
 /// What went wrong, for the 30 days: no window text.
@@ -910,14 +930,15 @@ mod tests {
             Check::Refuse(why) => why,
             Check::Go(w) => panic!("{name} would go: {w}"),
             Check::Ask(c) | Check::Choose(c) => panic!("{name} would ask: {}", c.text()),
+            Check::Ends { told, .. } => told,
         }
     }
 
     #[test]
-    fn twenty_tools_and_each_is_carried_out() {
+    fn every_tool_is_carried_out() {
         let tools = tools(false);
-        assert_eq!((tools.len(), super::tools(true).len()), (20, 22), "emails only while Gmail is connected");
-        assert!(refused(&mut desk(), "send_email", json!({})).contains("no tool called"));
+        assert_eq!((tools.len(), super::tools(true).len()), (21, 22), "without Gmail, one that says so");
+        assert!(refused(&mut desk(), "write_email", json!({})).contains("needs your Gmail account"));
         let mut d = desk();
         for t in &tools {
             let all: Vec<&String> = t.schema["properties"].as_object().unwrap().keys().collect();

@@ -51,8 +51,8 @@ fn send() -> (&'static str, Value) {
 }
 
 fn run(t: &Trial, db: Arc<Mutex<Connection>>, request: &str, calls: Vec<Calls>, mut answer: impl FnMut(&Card, usize) -> Said) -> Run {
-    let post = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), "Sam Reed".into());
-    let desk = Desk::new(db.clone(), "gemini", "Google").with_post(post);
+    let post = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), "Sam Reed".into(), |_| {});
+    let desk = Desk::new(db.clone(), "gemini", "Google").with_post(Ok(post));
     let told = Arc::new(Mutex::new(vec![]));
     let before = t.world.lock().unwrap().sent.len();
     let c = start(db.clone(), request, false, Box::new(Model(calls.into(), told.clone())), Box::new(desk), LIMITS).unwrap();
@@ -132,12 +132,15 @@ fn an_email_goes_to_the_person_who_was_named_after_a_click() {
     assert_eq!(google.holds[0].0, "Allow EsyPilot to use send_message for these recipients?");
     assert_eq!(steps(&r), "Find Ben in your contacts (done), Write the email (done), Send the email (done)");
     assert!(r.told.contains("To: Ben Archer") && !r.told.contains('@'));
-    // Without an account there are no such tools.
+    // The person reads EsyPilot's own words about it and not the model's.
+    assert_eq!((r.view.told.as_str(), r.view.note.as_str()), ("The email to Ben Archer was sent. If the address is wrong, a notice comes back to your Gmail inbox.", ""));
+    // Without an account the task ends at once and says where to go.
     let r = start(db(), "Tell Ben", false, Box::new(Model(calls().into(), Arc::default())), Box::new(Desk::new(db(), "gemini", "Google")), LIMITS).unwrap();
     while !r.view().state.ended() {
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!((r.view().steps.len(), sent(&t)), (0, 1));
+    assert_eq!((r.view().steps.len(), sent(&t), r.view().help), (0, 1, Some(Help::Connect)));
+    assert!(r.view().state == State::Failed && r.view().note.contains("Connect it in Settings"), "{:?}", r.view());
 }
 
 #[test]
@@ -199,8 +202,8 @@ fn an_address_counts_only_from_the_persons_own_mouth() {
     // An answer to the model's question counts as well.
     let ask = ("ask_person", json!({"question": "Which address?"}));
     let db = db();
-    let post = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), String::new());
-    let c = start(db.clone(), "Write to Sam", false, Box::new(Model(vec![vec![ask], vec![write(json!(["s@example.com"]), "Subject", TEXT)], vec![send()]].into(), Arc::default())), Box::new(Desk::new(db, "gemini", "Google").with_post(post)), LIMITS).unwrap();
+    let post = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), String::new(), |_| {});
+    let c = start(db.clone(), "Write to Sam", false, Box::new(Model(vec![vec![ask], vec![write(json!(["s@example.com"]), "Subject", TEXT)], vec![send()]].into(), Arc::default())), Box::new(Desk::new(db, "gemini", "Google").with_post(Ok(post))), LIMITS).unwrap();
     while c.view().state != State::Question {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -237,7 +240,7 @@ fn words_never_send_and_a_change_is_shown_again() {
     // "Keep as draft" is no sending either. The model's "I sent it" is not believed over it.
     let r = run(&t, db(), "Tell Ben", calls(), |_, _| Said::Pick(0));
     assert_eq!((sent(&t), t.world.lock().unwrap().drafts.len(), r.cards.len()), (1, 1, 1));
-    assert!(r.told.contains("chose to keep the email as a draft") || r.view.note == "Sent", "{}", r.told);
+    assert_eq!((r.view.told.as_str(), r.view.note.as_str()), ("The email is in your Gmail drafts. Nothing was sent.", ""));
     assert!(steps(&r).ends_with("Keep the email as a draft (done)"), "{}", steps(&r));
     // There is no "always" for an email, and no card can be answered with a choice it does not have.
     let c = Control::new("Request", false);
@@ -283,6 +286,13 @@ fn google_is_asked_about_each_email_only_with_the_persons_answer() {
     let r = run(&t, db(), "Tell Ben", two(), |c, _| if c.mail.is_some() { Said::Yes } else { Said::Pick(0) });
     let mails = r.cards.iter().filter(|c| c.mail.is_some()).count();
     assert_eq!((sent(&t), mails, r.cards.len()), (2, 2, 3));
+    // However the task ends after an email, the person hears that it is out.
+    let first = || vec![write(json!(["Ben"]), "Subject", "First"), send()];
+    let two = vec![first(), vec![write(json!(["Ben"]), "Subject", "Second"), send()]];
+    let r = run(&t, db(), "Tell Ben", two, |c, n| if n == 0 || c.mail.is_none() { Said::Yes } else { Said::Pick(0) });
+    assert!(r.view.told.ends_with("was sent. Another one is in your Gmail drafts and was not sent."), "{}", r.view.told);
+    let r = run(&t, db(), "Tell Ben", vec![first(), vec![("finish", json!({"summary": "Excel was not found.", "done": false}))]], yes);
+    assert!(r.view.state == State::Failed && r.view.told.starts_with("The email to Ben Archer was sent.") && r.view.note == "Excel was not found.", "{:?}", r.view);
 }
 
 #[test]
@@ -312,6 +322,7 @@ fn whatever_breaks_no_email_goes_twice_and_none_is_called_sent_without_proof() {
         }
         // The task is over at once: the model cannot write it again and is not asked for a summary.
         assert_eq!((r.view.state, r.view.unsure, r.cards.len()), (State::Failed, unsure, 1), "{what}");
+        assert_eq!((r.view.help, r.view.told.as_str()), (Some(if unsure { Help::Gmail } else { Help::Settings }), ""), "{what}");
         assert_eq!(r.view.note.contains("I don’t know whether it was sent"), unsure, "{what}: {}", r.view.note);
         assert!(!r.told.contains("was sent. Google") && !r.view.note.contains("I sent it"), "{what}");
         let step = r.view.steps.last().unwrap().state.clone();
@@ -327,7 +338,7 @@ fn whatever_breaks_no_email_goes_twice_and_none_is_called_sent_without_proof() {
     // The sign-in is over: the task ends before anything is written, and says where to go.
     t.world.lock().unwrap().pass = None;
     let r = run(&t, db(), "Tell Ben", vec![vec![write(json!(["Ben"]), "Subject", TEXT), send()]], yes);
-    assert!(r.view.note.contains("Sign in to Gmail again in Settings") && r.cards.is_empty() && !r.view.unsure, "{:?}", r.view);
+    assert!(r.view.note.contains("Sign in again in Settings") && r.view.help == Some(Help::SignIn) && r.cards.is_empty() && !r.view.unsure, "{:?}", r.view);
 }
 
 #[test]
@@ -388,7 +399,7 @@ fn files_go_out_as_they_were_shown() {
 fn a_yes_belongs_to_one_email_and_stop_ends_the_search() {
     let (_turn, t) = start_up();
     let heard = [format!("Write to {ME}")];
-    let mut p = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), String::new());
+    let mut p = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), String::new(), |_| {});
     let around = super::email::Around { heard: &heard, file: &|_| Err("none".into()), usable: &|_| Ok(()), quote: &|t| t.into() };
     let call = |(name, args): (&str, Value)| ToolCall { id: "1".into(), name: name.into(), args: Ok(args) };
     let card = |p: &mut Post, text: &str| {
@@ -407,8 +418,8 @@ fn a_yes_belongs_to_one_email_and_stop_ends_the_search() {
     // Google does not answer the search. Stop does not wait for it.
     let db = db();
     t.fault("search_contacts", Fault::Stuck);
-    let post = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), String::new());
-    let c = start(db.clone(), "Tell Ben", false, Box::new(Model(vec![vec![write(json!(["Ben"]), "Subject", TEXT)]].into(), Arc::default())), Box::new(Desk::new(db, "gemini", "Google").with_post(post)), LIMITS).unwrap();
+    let post = Post::new(Arc::new(account::load(&t.google).unwrap().unwrap()), ME.into(), String::new(), |_| {});
+    let c = start(db.clone(), "Tell Ben", false, Box::new(Model(vec![vec![write(json!(["Ben"]), "Subject", TEXT)]].into(), Arc::default())), Box::new(Desk::new(db, "gemini", "Google").with_post(Ok(post))), LIMITS).unwrap();
     while t.count("search_contacts") == 0 {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -475,6 +486,7 @@ fn killed_at_any_point_it_never_sends_again_and_never_claims_what_it_does_not_kn
         let v = shown().unwrap().view();
         dismiss();
         assert!(v.state == State::Interrupted && v.note.contains(says), "{point}: {}", v.note);
+        assert_eq!(v.help.is_some(), v.note == super::email::CLOSED, "{point}");
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!((sent(&t), t.count("/gmail/")), (out, calls), "{point}");
         // Nothing of the email is on the disk.
@@ -514,7 +526,7 @@ fn the_one_that_is_killed() {
         }
     }
     let model = Halts(Model(vec![vec![write(json!([to]), "Meeting on Friday", TEXT), send()]].into(), Arc::default()), dir.clone());
-    let desk = Desk::new(db.clone(), "gemini", "Google").with_post(Post::new(Arc::new(account::load(&google).unwrap().unwrap()), ME.into(), "Sam Reed".into()));
+    let desk = Desk::new(db.clone(), "gemini", "Google").with_post(Ok(Post::new(Arc::new(account::load(&google).unwrap().unwrap()), ME.into(), "Sam Reed".into(), |_| {})));
     let c = start(db, &request, false, Box::new(model), Box::new(desk), LIMITS).unwrap();
     let hold = |name: &str| {
         std::fs::write(dir.join(name), "").unwrap();

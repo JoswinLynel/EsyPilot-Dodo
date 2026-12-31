@@ -163,8 +163,8 @@ pub fn ready(app: &AppHandle) -> &'static str {
     }
 }
 
-/// The chosen model for one task, with the person's key.
-pub fn mind(app: &AppHandle, request: &str) -> Result<Mind, String> {
+/// The chosen model for one task, with the person's key. `mail`: Gmail is connected.
+pub fn mind(app: &AppHandle, request: &str, mail: bool) -> Result<Mind, String> {
     let model = app.state::<Shared>().provider.lock().unwrap().row.as_ref().filter(|r| r.ready).map(|r| r.model.clone()).ok_or("Finish the AI setup in Settings first.")?;
     let at = address();
     let key = keys::load(SERVICE.id(), &at).map_err(|e| {
@@ -174,7 +174,7 @@ pub fn mind(app: &AppHandle, request: &str) -> Result<Mind, String> {
     let key = key.ok_or("The key is no longer in Windows Credential Manager. Add it again in Settings.")?;
     // Low is measured on this model only (D-057); others keep their own setting.
     let effort = (model == RECOMMENDED).then_some("low");
-    Mind::new(SERVICE, &at, key, &model, effort, false, request, counter(app)).map_err(|e| e.to_string())
+    Mind::new(SERVICE, &at, key, &model, effort, mail, request, counter(app)).map_err(|e| e.to_string())
 }
 
 /// Google's address, or a test server on this PC. That needs a run with its own data folder, whose keys are apart from

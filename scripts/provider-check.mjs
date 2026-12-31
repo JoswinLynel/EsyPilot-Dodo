@@ -56,7 +56,7 @@ const server = createServer((req, res) => {
     if (mode === "nocredit") return fail(402, { code: "payment_required" });
     if (mode === "account") return fail(403, { code: "permission_denied" });
     await sleep(500);
-    if (JSON.parse(body).tools?.length === 20) {
+    if (JSON.parse(body).tools?.length === 21) {
       const turn = JSON.parse(body).input.filter((s) => s.type === "thought").length, last = JSON.parse(body).input.filter((s) => s.type === "function_result").map((s) => s.result[0].text).join("\n");
       sent.push(body);
       res.writeHead(200, { "content-type": "text/event-stream" });

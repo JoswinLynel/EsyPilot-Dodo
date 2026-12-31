@@ -2,9 +2,7 @@
 //! what to do, lets `Hands` do it, saves every change of state before the next action, keeps the limits (D-043), and
 //! obeys Stop, Pause and the person's answers. It knows neither the provider (`mind`) nor the automation (`tools`).
 //! The panel starts tasks (`panel::task_start`), and so do the test modes.
-// Written and tested, but not offered until the panel can show an email (Milestone 5 plan, step 5).
-#[allow(dead_code)]
-mod email;
+pub mod email;
 mod live;
 pub mod mind;
 pub mod quick;
@@ -162,6 +160,20 @@ impl Card {
     }
 }
 
+/// What the panel offers with the reason why a task ended.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Help {
+    /// Settings, to connect Gmail for the first time.
+    Connect,
+    /// Settings, to sign in to Gmail again.
+    SignIn,
+    /// Settings, for another problem with Gmail.
+    Settings,
+    /// Gmail itself: only there can the person see what happened.
+    Gmail,
+}
+
 /// What `Hands` makes of a call before anything is done. `Go` holds the step in short, which is saved.
 pub enum Check {
     Go(String),
@@ -169,6 +181,8 @@ pub enum Check {
     /// A question only the person can answer, with `picks` or in words. It approves nothing.
     Choose(Card),
     Refuse(String),
+    /// The task cannot go on without something only the person can do.
+    Ends { told: String, help: Help },
 }
 
 /// What an answer to a card means for the step it was about.
@@ -198,7 +212,7 @@ pub enum Outcome {
     /// `state`: as saved for this part.
     Again { state: &'static str, short: String },
     /// The task cannot go on, or must not. `told`: why, in EsyPilot's own words. `unsure`: nobody knows whether it was done.
-    Ends { short: String, told: String, unsure: bool },
+    Ends { short: String, told: String, unsure: bool, help: Help },
 }
 
 /// The last step that shows whether the task was done.
@@ -237,6 +251,11 @@ pub trait Hands: Send {
     /// What would be left undone if the task ended now, such as an email that was written and not sent.
     fn open(&self) -> Option<&'static str> {
         None
+    }
+    /// What the person must hear however the task ends, such as that an email went out, in EsyPilot's own words. True if
+    /// nothing else was done, so that the model has nothing to add. It is not saved.
+    fn told(&self) -> (String, bool) {
+        (String::new(), false)
     }
     /// The app the last checked call is about, by the name people know.
     fn place(&self) -> String {
@@ -282,6 +301,8 @@ pub struct View {
     /// It was spoken, not typed.
     pub heard: bool,
     pub note: String,
+    /// `Hands::told`, once the task has ended.
+    pub told: String,
     /// What the model says is still to do.
     pub plan: Vec<String>,
     /// What really was done, the same step repeated on one line.
@@ -294,6 +315,7 @@ pub struct View {
     pub unsure: bool,
     /// It ended because of the provider.
     pub problem: Option<gateway::Kind>,
+    pub help: Option<Help>,
     /// Work until the present state began, and when that was.
     work: Duration,
     since: Instant,
@@ -325,8 +347,8 @@ impl Control {
     fn new(request: &str, heard: bool) -> Self {
         Control {
             view: Mutex::new(View {
-                state: State::Understanding, request: request.into(), heard, note: String::new(), plan: vec![], steps: vec![], place: String::new(), ask: None, unsure: false,
-                problem: None, work: Duration::ZERO, since: Instant::now(), closed_ms: None, card: 0, permission: false,
+                state: State::Understanding, request: request.into(), heard, note: String::new(), told: String::new(), plan: vec![], steps: vec![], place: String::new(), ask: None, unsure: false,
+                problem: None, help: None, work: Duration::ZERO, since: Instant::now(), closed_ms: None, card: 0, permission: false,
             }),
             signals: Mutex::default(),
             changed: Condvar::new(),
@@ -343,10 +365,12 @@ impl Control {
         let v = self.view();
         let (stopping, pausing) = { let s = self.signals.lock().unwrap(); (s.stop, s.pause) };
         let here = v.since.elapsed();
+        // An email that Google has cannot be stopped any more, so the panel does not offer it.
+        let sending = matches!(v.state, State::Acting | State::Checking) && v.steps.last().is_some_and(|l| l.what == tools::SEND);
         let work = v.work + if v.state.waits() || v.state.ended() { Duration::ZERO } else { here };
         serde_json::json!({
-            "state": v.state.name(), "request": v.request, "heard": v.heard, "note": v.note, "plan": v.plan, "steps": v.steps, "place": v.place, "ask": v.ask, "unsure": v.unsure,
-            "problem": v.problem, "work_ms": work.as_millis() as u64, "here_ms": here.as_millis() as u64, "closed_ms": v.closed_ms, "card": v.card,
+            "state": v.state.name(), "request": v.request, "heard": v.heard, "note": v.note, "told": v.told, "plan": v.plan, "steps": v.steps, "place": v.place, "ask": v.ask, "unsure": v.unsure,
+            "problem": v.problem, "help": v.help, "sending": sending, "work_ms": work.as_millis() as u64, "here_ms": here.as_millis() as u64, "closed_ms": v.closed_ms, "card": v.card,
             "stopping": stopping && !v.state.ended(), "pausing": pausing && !v.state.waits() && !v.state.ended(),
         })
     }
@@ -464,11 +488,13 @@ pub fn start(db: Arc<Mutex<Connection>>, request: &str, heard: bool, mut brain: 
         // First, so that whoever sees the end can start the next task. If the end cannot be saved, the next start of
         // EsyPilot marks the task interrupted.
         CURRENT.lock().unwrap().take();
+        let (told, all) = hands.told();
+        let shown = if all && end.state == State::Done { "" } else { &end.shown };
         {
             let mut v = t.c.view.lock().unwrap();
-            (v.unsure, v.problem) = (end.unsure, end.problem);
+            (v.unsure, v.problem, v.help, v.told) = (end.unsure, end.problem, end.help, told);
         }
-        if t.to(end.state, &end.shown, &end.kept, None).is_err() {
+        if t.to(end.state, shown, &end.kept, None).is_err() {
             t.show(State::Failed, "EsyPilot could not save the task, so it stopped.", None);
         }
         info!("task {id}: {} after {} steps, {} s of work, tokens {:?}", end.state.name(), t.steps, t.work.as_secs(), t.used);
@@ -483,11 +509,12 @@ struct End {
     kept: String,
     unsure: bool,
     problem: Option<gateway::Kind>,
+    help: Option<Help>,
 }
 
 impl End {
     fn new(state: State, shown: impl Into<String>, kept: impl Into<String>) -> Self {
-        End { state, shown: shown.into(), kept: kept.into(), unsure: false, problem: None }
+        End { state, shown: shown.into(), kept: kept.into(), unsure: false, problem: None, help: None }
     }
 
     fn failed(why: &str) -> Self {
@@ -637,6 +664,7 @@ impl Task {
                     }
                     continue;
                 }
+                Check::Ends { told, help } => return Err(End { help: Some(help), ..End::failed(&told) }),
                 Check::Refuse(why) => return self.failed(format!("{} {}", call.name, call.args.as_ref().map(|a| a.to_string()).unwrap_or_default()), why),
             };
             self.steps += 1;
@@ -698,7 +726,7 @@ impl Task {
                     self.pause(Card { needs_you: true, ..card })?;
                 }
                 Outcome::Again { .. } => approved = None,
-                Outcome::Ends { told, unsure, .. } => return Err(End { unsure, ..End::failed(&told) }),
+                Outcome::Ends { told, unsure, help, .. } => return Err(End { unsure, help: Some(help), ..End::failed(&told) }),
             }
         }
     }
@@ -899,6 +927,7 @@ pub fn show_interrupted(db: &Connection) -> rusqlite::Result<()> {
     let c = Control::new(&request, false);
     {
         let mut v = c.view.lock().unwrap();
+        v.help = (detail == email::CLOSED).then_some(Help::Gmail);
         (v.state, v.note, v.steps, v.closed_ms) = (State::Interrupted, detail, steps, closed_ms);
     }
     *SHOWN.lock().unwrap() = Some(Arc::new(c));

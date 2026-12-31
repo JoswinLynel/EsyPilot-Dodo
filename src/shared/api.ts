@@ -61,13 +61,17 @@ export const cursorDemo = () => invoke<void>("cursor_demo");
 export const dodoLayout = (width: number, height: number, panel: boolean, take: boolean) => invoke<void>("dodo_layout", { width, height, panel, take });
 
 /** A question before a step, or a pause (src-tauri/src/agent/mod.rs, `Card`). Names and values come from the app's window. */
-export type Card = { title: string; holds: [string, string][]; why: string; path: string; yes: string; no: string; kept: string; permission: boolean; needs_you: boolean };
+export type Card = { title: string; holds: [string, string][]; why: string; path: string; yes: string; no: string; kept: string; permission: boolean; needs_you: boolean; note: string; mail: Letter | null; picks: [string, string][] };
+/** An email as it will go out. People as name and address, files as name and bytes. */
+export type Letter = { from: string; to: [string, string][]; cc: [string, string][]; subject: string; text: string; files: [string, number][] };
 export type Step = { what: string; state: "acting" | "done" | "failed" | "stopped" | "not started" | "not confirmed" | "said no" | "unknown"; failed: number };
 export type Task = {
   state: "understanding" | "planning" | "question" | "acting" | "approval" | "checking" | "paused" | "done" | "failed" | "cancelled" | "interrupted";
   request: string;
   heard: boolean;
   note: string;
+  /** What became of this task's emails, once it has ended. */
+  told: string;
   /** What is still to do, as the model sees it. */
   plan: string[];
   /** What was really done. */
@@ -76,6 +80,10 @@ export type Task = {
   ask: Card | null;
   unsure: boolean;
   problem: Problem | null;
+  /** Where the person has to go before this can work, or to see what happened. */
+  help: "connect" | "sign_in" | "settings" | "gmail" | null;
+  /** Google has the email, so it cannot be stopped any more. */
+  sending: boolean;
   work_ms: number;
   here_ms: number;
   closed_ms: number | null;
@@ -86,11 +94,11 @@ export type Task = {
 };
 export const taskView = () => invoke<Task | null>("task_view");
 export const taskStart = (request: string, heard: boolean) => invoke<void>("task_start", { request, heard });
-export const taskAnswer = (card: number, said: "yes" | "always" | "no" | "words", words = "") => invoke<boolean>("task_answer", { card, said, words });
+export const taskAnswer = (card: number, said: "yes" | "always" | "no" | "words" | "pick", words = "") => invoke<boolean>("task_answer", { card, said, words });
 export const taskPause = () => invoke<void>("task_pause");
 export const taskStop = () => invoke<boolean>("task_stop");
 export const taskDismiss = () => invoke<void>("task_dismiss");
-export const panelOpen = (page: "settings" | "key" | "credits") => invoke<void>("panel_open", { page });
+export const panelOpen = (page: "settings" | "key" | "credits" | "email" | "gmail") => invoke<void>("panel_open", { page });
 
 export type Grant = { kind: "app" | "folder"; id: string; name: string; since_ms: number };
 export const permitsList = () => invoke<Grant[]>("permits_list");
