@@ -58,4 +58,4 @@ Then look into the test mailbox and check three things:
 
 To compare the text letter for letter, open the email in Gmail, choose "Download message" in its menu with the three dots, and put the file into `D:\AI Projects\Tools\esypilot\runs`.
 
-Asking for an email in EsyPilot's panel does not work yet. That comes with steps 4 to 7.
+Once Gmail is connected, EsyPilot's panel can write emails too, and clicking Send there sends a real one to whoever the card shows. So connect only the test account.
