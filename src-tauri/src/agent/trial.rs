@@ -163,7 +163,7 @@ fn real_jobs(folder: &Path) -> Vec<Real> {
 fn real(db: &Arc<Mutex<Connection>>, job: &Real, folder: &Path, effort: &'static str) -> Result<(bool, Value, Usage), String> {
     let address = crate::provider::address();
     let key = keys::load_for_paid_test(Service::Gemini.id(), &address).map_err(|e| format!("Windows could not read the key ({}).", e.code()))?.ok_or("No Gemini key is saved in EsyPilot.")?;
-    let mind = Mind::new(Service::Gemini, &address, key, MODEL, Some(effort), &job.request, |_, _| {}).map_err(|e| e.to_string())?;
+    let mind = Mind::new(Service::Gemini, &address, key, MODEL, Some(effort), false, &job.request, |_, _| {}).map_err(|e| e.to_string())?;
     let notes = Arc::new(Mutex::new((Vec::new(), Usage::default())));
     let brain = super::quick::Quick::new(&job.request, Box::new(Noted { mind, notes: notes.clone() }));
     let t = Instant::now();
@@ -274,7 +274,7 @@ fn one(db: &Arc<Mutex<Connection>>, job: &Job, scratch: &Path, effort: &'static 
     } else {
         keys::Secret::new("INVENTED/key".into()) // a stand-in on this PC (scripts/sent-check.mjs), which costs nothing
     }.ok_or("No Gemini key is saved in EsyPilot.")?;
-    let mind = Mind::new(Service::Gemini, &address, key, MODEL, Some(effort), &job.request, |_, _| {}).map_err(|e| e.to_string())?;
+    let mind = Mind::new(Service::Gemini, &address, key, MODEL, Some(effort), false, &job.request, |_, _| {}).map_err(|e| e.to_string())?;
     let notes = Arc::new(Mutex::new((Vec::new(), Usage::default())));
     let pids: Vec<u32> = windows.iter().map(|w| w.pid).collect();
     let desk = Desk::new(db.clone(), "gemini", "Google").only_test_windows(&pids, scratch);

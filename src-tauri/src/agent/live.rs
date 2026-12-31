@@ -58,7 +58,7 @@ impl Ran {
 
 /// Runs the calls as one task. `person` answers each card.
 fn task(db: &Arc<Mutex<Connection>>, desk: Desk, calls: Vec<(&'static str, Value)>, mut person: impl FnMut(&View) -> Said) -> Ran {
-    let known = tools();
+    let known = tools(false);
     assert!(calls.iter().all(|c| known.iter().any(|t| t.name == c.0)));
     let results = Arc::new(Mutex::new(Vec::new()));
     let brain = Reader { calls: calls.into_iter(), lines: vec![], results: results.clone() };
@@ -193,6 +193,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
         Outcome::Done { content, .. } | Outcome::Unclear { content, .. } | Outcome::Failed { content, .. } => content,
         Outcome::Touched { short } => short,
         Outcome::Behind { app } => format!("behind: {app}"),
+        Outcome::Again { short, .. } | Outcome::Ends { short, .. } => short,
     };
     let find = |text: &str, what: &str| text.lines().find(|l| l.contains(what)).and_then(|l| l.split(' ').next()).unwrap_or("none").to_string();
     let list = content(d.act(&call("list_windows", json!({})), None, &mut || ()));
@@ -204,6 +205,7 @@ pub fn run(db: &Arc<Mutex<Connection>>, scratch: &Path) -> Vec<Test> {
             content(d.act(&press, Some(&card), &mut || ()))
         }
         Check::Go(w) | Check::Refuse(w) => format!("did not ask: {w}"),
+        Check::Choose(c) => format!("asked who: {}", c.title),
     };
     let status = holds(&fx, "status");
     add("agent_yes_refused_at_the_last_moment", Some(outcome.contains("changed after you approved") && status == "Waiting"), format!("{outcome:?}; status {status:?}"));
@@ -377,6 +379,7 @@ pub fn on_the_way(db: &Arc<Mutex<Connection>>, fx: &Fixture, cursor: &crate::ove
         Outcome::Done { content, .. } | Outcome::Unclear { content, .. } | Outcome::Failed { content, .. } => content,
         Outcome::Touched { short } => short,
         Outcome::Behind { app } => format!("behind: {app}"),
+        Outcome::Again { short, .. } | Outcome::Ends { short, .. } => short,
     };
     let find = |text: &str, what: &str| text.lines().find(|l| l.contains(what)).and_then(|l| l.split(' ').next()).unwrap_or("none").to_string();
     let window = find(&run(&mut d, "list_windows", json!({}), None), &title);

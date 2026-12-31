@@ -1,8 +1,9 @@
-//! The 20 tools the model sees (Milestone 4 plan, section 5), and the hands that carry them out through `automation/`.
+//! The tools the model sees (Milestone 4 plan, section 5; the two for emails are in `email`), and the hands that carry them out through `automation/`.
 //! `rules` decides on the real control what is done, asked or refused; nothing here trusts what the model says about it.
 //! The model gets short ids for windows, controls, apps and files, so it can only name what EsyPilot has shown it.
+use super::email::{self, Around, Post};
 use super::rules::{self, Rule};
-use super::{Card, Check, Hands, Outcome};
+use super::{Card, Check, Hands, Meant, Outcome, Said};
 use crate::automation::apps::{self, App};
 use crate::automation::error::ToolError;
 use crate::automation::permits::{self, Permits};
@@ -17,13 +18,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// The step that sends an email, as saved: after a crash EsyPilot must know that it was this one.
+pub const SEND: &str = "Send the email";
 const READ: Duration = Duration::from_secs(8);
 /// How long the effect of a press may take to show.
 const EFFECT: Duration = Duration::from_secs(3);
 const EXPECT: &str = "How you will know it worked: a short text that is not in the app yet and will appear, or \"window opens\", or \"window closes\"";
 
-/// Always in the same order, so that the provider can reuse the start of the conversation.
-pub fn tools() -> Vec<Tool> {
+/// Always in the same order, so that the provider can reuse the start of the conversation. `mail`: Gmail is connected.
+pub fn tools(mail: bool) -> Vec<Tool> {
     let text = |d: &str| json!({"type": "string", "description": d});
     let flag = |d: &str| json!({"type": "boolean", "description": d});
     let list = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
@@ -34,7 +37,7 @@ pub fn tools() -> Vec<Tool> {
         let required: Vec<&String> = properties.as_object().map(|p| p.keys().filter(|k| !optional.contains(&k.as_str())).collect()).unwrap_or_default();
         Tool { name: name.into(), description: description.into(), schema: json!({"type": "object", "properties": properties, "required": required}) }
     };
-    vec![
+    let mut all = vec![
         tool("find_apps", "Finds installed apps by name.", json!({"name": text("Part of the app's name")}), &[]),
         tool("open_app", "Opens an app and gives its window.", json!({"app": text("Id from find_apps, such as a1")}), &[]),
         tool("list_windows", "Lists the open windows. Titles show only for apps the person has allowed.", json!({}), &[]),
@@ -58,7 +61,11 @@ pub fn tools() -> Vec<Tool> {
         tool("ask_person", "Asks the person a question and waits. Use it whenever something is unclear; never guess names, recipients or amounts.", json!({"question": text("One question")}), &[]),
         tool("finish", "Ends the task. Say what was done and what was not, only as far as the tools confirmed it.", 
             json!({"summary": text("One or two sentences"), "done": flag("false if what the person asked for is not done"), "seen": text("Only if the last press could not be confirmed but did work: the new text that shows it, word for word")}), &["seen"]),
-    ]
+    ];
+    if mail {
+        all.extend(email::tools());
+    }
+    all
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -129,6 +136,8 @@ pub struct Desk {
     test_windows: Vec<u32>,
     /// Tests with a real model: nothing but the test windows and this folder is used, listed or sent.
     only: Option<PathBuf>,
+    /// Emails, while Gmail is connected.
+    post: Option<Post>,
 }
 
 impl Desk {
@@ -137,7 +146,7 @@ impl Desk {
         let permits = Permits::load(&db.lock().unwrap(), provider);
         Desk {
             db, provider, sent_to, permits, once: Permits::default(), heard: vec![], place: String::new(), installed: None, apps: vec![], windows: vec![], files: vec![], looked: 0, looks: vec![], opened: None, ours: HashMap::new(),
-            mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None,
+            mark: format!("{:08x}", RandomState::new().hash_one(0) as u32), test_windows: vec![], only: None, post: None,
         }
     }
 
@@ -151,6 +160,39 @@ impl Desk {
     pub(super) fn only_test_windows(mut self, pids: &[u32], folder: &std::path::Path) -> Self {
         self.only = Some(std::fs::canonicalize(folder).map_or_else(|_| folder.to_path_buf(), |p| plain(&p)));
         self.for_test_windows(pids)
+    }
+
+    /// With the two email tools, for a connected account.
+    #[allow(dead_code)] // the panel offers them once it can show an email (step 5)
+    pub fn with_post(mut self, post: Post) -> Self {
+        self.post = Some(post);
+        self
+    }
+
+    /// A file by the id the model was given for it.
+    fn file(&self, id: &str) -> Result<PathBuf, String> {
+        let n = id.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()).and_then(|n| n.checked_sub(1));
+        n.and_then(|i| self.files.get(i)).cloned().ok_or(format!("There is no file {id}. Use find_files."))
+    }
+
+    fn attachable(&self, p: &std::path::Path) -> Result<(), String> {
+        if let Rule::Refuse(why) = rules::attach(p) {
+            return Err(why.into());
+        }
+        files::may_open(&self.permits, p).map_err(words)
+    }
+
+    /// Has the email part do something with what it needs from here. None if this is not one of its calls.
+    fn posted<T>(&mut self, call: &ToolCall, f: impl FnOnce(&mut Post, &Around) -> T) -> Option<T> {
+        let mut post = self.post.take_if(|_| matches!(call.name.as_str(), "write_email" | "send_email"))?;
+        let done = f(&mut post, &Around {
+            heard: &self.heard,
+            file: &|id| self.file(id).and_then(|p| self.attachable(&p).map(|()| p)),
+            usable: &|p| self.attachable(p),
+            quote: &|t| self.quote(t),
+        });
+        self.post = Some(post);
+        Some(done)
     }
 
     fn quote(&self, text: &str) -> String {
@@ -215,10 +257,7 @@ impl Desk {
                 }
                 Step::FindFiles { root: folder(&word("folder")?)?, words, kind }
             }
-            "open_file" => {
-                let id = word("file")?;
-                Step::OpenFile(number(&id, 'f').and_then(|i| self.files.get(i)).cloned().ok_or(format!("There is no file {id}. Use find_files."))?)
-            }
+            "open_file" => Step::OpenFile(self.file(&word("file")?)?),
             other => return Err(format!("There is no tool called {other}.")),
         })
     }
@@ -624,6 +663,10 @@ impl Hands for Desk {
         self.permits = Permits::load(&self.db.lock().unwrap(), self.provider);
         self.permits.apps.extend(self.once.apps.iter().cloned());
         self.permits.folders.extend(self.once.folders.iter().cloned());
+        if let Some(check) = self.posted(call, |p, around| p.check(call, around)) {
+            self.place = "Gmail".into();
+            return check.unwrap_or_else(Check::Refuse);
+        }
         let step = self.step(call);
         self.place = match step.as_ref().ok().and_then(Self::window_of) {
             Some(w) => self.app_name(w.hwnd, &apps::identity(w.hwnd)),
@@ -634,6 +677,18 @@ impl Hands for Desk {
 
     fn heard(&mut self, words: &str) {
         self.heard.push(words.into());
+    }
+
+    fn meant(&mut self, call: &ToolCall, said: &Said) -> Meant {
+        if let Said::Words(w) = said {
+            self.heard.push(w.clone());
+        }
+        let no = matches!(said, Said::No);
+        self.posted(call, |p, _| p.meant(call, said)).unwrap_or(if no { Meant::No } else { Meant::Yes })
+    }
+
+    fn open(&self) -> Option<&'static str> {
+        self.post.as_ref().and_then(Post::open)
     }
 
     fn place(&self) -> String {
@@ -656,6 +711,9 @@ impl Hands for Desk {
     }
 
     fn act(&mut self, call: &ToolCall, yes: Option<&Card>, checking: &mut dyn FnMut()) -> Outcome {
+        if let Some(done) = self.posted(call, |p, around| p.act(call, yes, around)) {
+            return done;
+        }
         let approval = yes.map(|c| Approval::of(c.stamp));
         let r = match self.step(call) {
             Ok(step) => self.run(step, approval.as_ref(), checking),
@@ -706,7 +764,7 @@ fn label(c: &Control) -> String {
 
 /// A name an app gave something. In marks unless it is a few plain words: a button could be called "OK in Notepad? It
 /// changes nothing", which must not read as EsyPilot's own words.
-fn named(name: &str, max: usize) -> String {
+pub(super) fn named(name: &str, max: usize) -> String {
     let name = cut(name.trim(), max);
     let plain = name.chars().count() <= 24 && name.split(' ').count() <= 3 && name.chars().all(|c| c.is_alphanumeric() || " -.".contains(c));
     if plain { name } else { format!("“{}”", name.replace(['“', '”', '\n', '\r'], " ")) }
@@ -851,14 +909,15 @@ mod tests {
         match d.check(&call(name, args)) {
             Check::Refuse(why) => why,
             Check::Go(w) => panic!("{name} would go: {w}"),
-            Check::Ask(c) => panic!("{name} would ask: {}", c.text()),
+            Check::Ask(c) | Check::Choose(c) => panic!("{name} would ask: {}", c.text()),
         }
     }
 
     #[test]
     fn twenty_tools_and_each_is_carried_out() {
-        let tools = tools();
-        assert_eq!(tools.len(), 20);
+        let tools = tools(false);
+        assert_eq!((tools.len(), super::tools(true).len()), (20, 22), "emails only while Gmail is connected");
+        assert!(refused(&mut desk(), "send_email", json!({})).contains("no tool called"));
         let mut d = desk();
         for t in &tools {
             let all: Vec<&String> = t.schema["properties"].as_object().unwrap().keys().collect();

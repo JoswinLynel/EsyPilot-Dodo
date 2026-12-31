@@ -8,9 +8,9 @@ pub mod server;
 pub mod settings;
 pub mod trial;
 #[cfg(test)]
-mod standin;
+pub(crate) mod standin;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::gateway::{Error, Kind};
 use serde_json::Value;
@@ -148,7 +148,8 @@ fn fail(what: &str, e: Error) -> Fail {
         },
     };
     let told = matches!(word, "UserDeniedAction" | "SERVICE_DISABLED" | "AdminPolicyBlock");
-    Fail { problem, refused: told || (400..=499).contains(&status) && status != 408 }
+    let never = e.detail == crate::gateway::http::UNREACHED;
+    Fail { problem, refused: told || never || (400..=499).contains(&status) && status != 408 }
 }
 
 /// 256 random bits, in letters that may stand in an address.

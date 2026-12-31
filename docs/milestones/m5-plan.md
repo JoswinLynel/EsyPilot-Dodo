@@ -223,6 +223,33 @@ Google's question is drawn on the canvas, page "Gmail", boards 29 and 30, approv
 
 **Cost.** Google's price for 3.8 Flash doubles on 1 January 2027, to $1.50 per million tokens sent and $7.50 received. An email task should need about 18,000 sent and 600 received, so about 3 cents (an estimate; the tasks of Milestone 4 used 13,000 on average). One full round of step 6 is about 84 tasks, so about $2.60. The rest of the $5 is for repeats and step 9.
 
+**Step 4, done on 31 December 2026,** with stand-ins for both Google and Gemini. No Gemini credit was used and no real account was touched. The app does not offer the two tools yet: the panel cannot show an email before step 5, and an email nobody can read must not be approved.
+
+- `agent/email.rs` holds the two tools, `write_email` and `send_email`, and what one task keeps of an email until it is sent. With them the model sees 22 tools; without Gmail it sees the same 20 as before.
+- The task engine (`agent/mod.rs`) learned three things: a card with several answers, a yes that counts for one part of a step only, and a task that ends with "I don't know whether it was sent".
+- By voice, words at the email card are a wish to change it. "Send it" sends nothing and says that a click is needed (D-071).
+
+| Rule | How it is tested |
+|---|---|
+| Which person is meant | One, several, similar, nobody, another name, a typed address. A name the owner did not say is asked about, even if only one contact fits |
+| Addresses only from contacts or the owner's own words | Six addresses as recipient and as copy, among them one with a foreign letter that looks the same |
+| No contact's address to Gemini, nothing of the email in the database | Checked after every scripted task |
+| Each email sent has its own click and equals the card | Checked after every scripted task |
+| An approval counts for one email | Refused for another text; a file changed after the click, with the same length, is shown and asked again |
+| Files | Programs, scripts, folders, more than 18 MB, a deleted file and a folder no longer allowed are refused |
+| Google's question | Shown after the click; "Don't allow" is final and Google is told; "always allow" does not replace the click |
+| Sending breaks in nine ways | Never sent twice; "sent" only on Google's word; when the answer is lost the task ends, so the model cannot write the email again |
+| Closed at eight points, in a program that is really killed | Nothing is sent after the restart; closed while sending, it says "I don't know whether it was sent". Nothing of the email is in its files |
+
+| Checked | Result |
+|---|---|
+| Unit tests | 115 of 115, 10 of them new |
+| Eleven rules broken on purpose, one at a time | All eleven noticed by the tests |
+| Earlier tests on the new build | Provider 85 of 85, panel 128 of 128, Email card 39 of 39, what is sent: all, killed and restarted 8 of 8 |
+| Not run | The automation suite, the voice tests, paid tasks with Gemini, anything with the real Google |
+
+Changed on the way: when EsyPilot cannot even connect to Google, it now says "not sent" instead of "I don't know", because nothing has left the PC. A draft whose answer is lost is "I don't know" as well.
+
 ## 10. Decisions, accepted with the plan
 
 D-064, Gmail instead of Outlook, is already the owner's decision.

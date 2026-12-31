@@ -269,7 +269,8 @@ fn order(text: &str) -> Option<Order> {
     }
 }
 
-/// Does what was said, or says why not. A card is never answered by voice (D-047).
+/// Does what was said, or says why not. No card is ever approved by voice (D-047); words at an email are a wish to
+/// change it, and "send it" sends nothing (D-071).
 fn act(app: &AppHandle, text: &str, card: Option<u64>) -> Result<(), String> {
     let Some(c) = agent::shown().filter(|c| !c.view().state.ended()) else {
         return if order(text).is_some() { Err("Nothing is running, so there is nothing to stop.".into()) } else { panel::begin(app, text, true) };
@@ -277,7 +278,7 @@ fn act(app: &AppHandle, text: &str, card: Option<u64>) -> Result<(), String> {
     match (order(text), c.view().state) {
         (Some(Order::Stop), _) => c.stop(),
         (Some(Order::Pause), _) => c.pause(),
-        (None, State::Question) if card.is_some_and(|n| c.answer(n, Said::Words(text.into()))) => {}
+        (None, State::Question | State::Approval) if card.is_some_and(|n| c.answer(n, Said::Words(text.into()))) => {}
         (None, State::Question) => return Err("This question came up after you began to speak. Read it, then answer it.".into()),
         (None, State::Approval) => return Err("EsyPilot needs your OK first. Use the buttons on the card, or say stop.".into()),
         (None, State::Paused) => return Err("This task is paused. Use the button to go on, or say stop.".into()),

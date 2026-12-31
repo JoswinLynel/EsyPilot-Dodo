@@ -35,7 +35,9 @@ impl Drop for Secret {
 /// data folder (every test) also gets its own names and cannot see, change or remove the person's keys.
 fn prefix() -> String {
     if cfg!(test) {
-        return format!("EsyPilot-Test/unit-{}", std::process::id());
+        // A test that starts a second program shares its keys with it, and removes them when that one was killed.
+        let id = std::env::var("ESYPILOT_TEST_OF").unwrap_or_else(|_| std::process::id().to_string());
+        return format!("EsyPilot-Test/unit-{id}");
     }
     match std::env::var_os("ESYPILOT_DATA_DIR") {
         Some(d) => format!("EsyPilot-Test/{}", d.to_string_lossy().replace(['\\', '/', ':'], "-")),

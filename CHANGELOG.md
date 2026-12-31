@@ -8,6 +8,7 @@
 - Step 1: signing in to Google, drafts, sending and contacts (`src-tauri/src/gmail/`), tested against a stand-in only; the app does not use it yet. Saving and removing keys in Credential Manager is now done one at a time and checked, because Windows loses changes made at the same moment.
 - Step 2: Gmail in Settings, choosing a person and the email card are drawn on the "EsyPilot redesign" canvas, page "Gmail" (28 boards). Approved by the owner on 30 December 2026 (D-071).
 - Step 3, built; the first contact with the real Google is open: EsyPilot reaches Gmail through Google's own server for AI programs, because Google's terms require it from 1 February 2027 (D-072, [m5-plan.md, section 12](docs/milestones/m5-plan.md)). Settings has an "Email" card. EsyPilot can send and make drafts but read nothing in the mailbox. New: `esypilot.exe --gmail-check`, `scripts/gmail-check.mjs` and [the owner's setup steps](docs/gmail-setup.md). Writing emails from the panel comes with steps 4 to 7.
+- Step 4: the two email tools and their rules (`src-tauri/src/agent/email.rs`), tested with stand-ins for Google and Gemini only. The app does not offer them until the panel can show an email (step 5). Words spoken at an email card ask for a change and never send.
 - Fixed: the browser part inside EsyPilot no longer remembers what is typed into its fields.
 
 ### Milestone 4: the assistant (approved 30 December 2026; memory and three typing checks open)

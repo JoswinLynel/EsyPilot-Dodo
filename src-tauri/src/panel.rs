@@ -77,6 +77,10 @@ pub fn task_answer(card: u64, said: String, words: String) -> bool {
         "yes" => Said::Yes,
         "always" => Said::Always,
         "no" => Said::No,
+        "pick" => match words.parse() {
+            Ok(n) => Said::Pick(n),
+            Err(_) => return false,
+        },
         "words" if !words.trim().is_empty() => Said::Words(words.trim().into()),
         _ => return false,
     };

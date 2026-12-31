@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 /// Gmail takes 25 MB, and files grow by a third on the way.
-const MAX_FILES: usize = 18 * 1024 * 1024;
+pub const MAX_FILES: usize = 18 * 1024 * 1024;
 
 pub struct File {
     pub name: String,
@@ -117,11 +117,14 @@ impl Account {
         sent
     }
 
-    /// Puts the email into Gmail's drafts. EsyPilot has no permission to read it there or to change it later.
-    pub async fn keep_draft(&self, email: &Email) -> Result<(), Problem> {
-        match self.tool(&self.mail, "create_draft", email.form(), None).await? {
-            Reply::Done(v) if v["id"].as_str().is_some_and(|i| !i.is_empty()) => Ok(()),
-            _ => Err(Problem::Unexpected),
+    /// Puts the email into Gmail's drafts. EsyPilot has no permission to read it there or to change it later. `false`:
+    /// the answer was lost, so it may be there.
+    pub async fn keep_draft(&self, email: &Email) -> Result<bool, Problem> {
+        match self.tool(&self.mail, "create_draft", email.form(), None).await {
+            Ok(Reply::Done(v)) => Ok(v["id"].as_str().is_some_and(|i| !i.is_empty())),
+            Ok(Reply::Asks(_)) => Err(Problem::Unexpected), // nothing was done yet
+            Err(f) if f.refused => Err(f.problem),
+            Err(_) => Ok(false),
         }
     }
 }

@@ -174,7 +174,7 @@ pub fn mind(app: &AppHandle, request: &str) -> Result<Mind, String> {
     let key = key.ok_or("The key is no longer in Windows Credential Manager. Add it again in Settings.")?;
     // Low is measured on this model only (D-057); others keep their own setting.
     let effort = (model == RECOMMENDED).then_some("low");
-    Mind::new(SERVICE, &at, key, &model, effort, request, counter(app)).map_err(|e| e.to_string())
+    Mind::new(SERVICE, &at, key, &model, effort, false, request, counter(app)).map_err(|e| e.to_string())
 }
 
 /// Google's address, or a test server on this PC. That needs a run with its own data folder, whose keys are apart from

@@ -64,10 +64,10 @@ async fn go() -> Result<bool, String> {
 
     let plain = email(&me, &me, &[], "EsyPilot test: plain draft", "One line.", vec![])?;
     let at = Instant::now();
-    told("A plain draft is kept", at, account.keep_draft(&plain).await.err());
+    told("A plain draft is kept", at, unkept(account.keep_draft(&plain).await));
     let full = email(&me, &me, &[&plus], SUBJECT, TEXT, vec![file()])?;
     let at = Instant::now();
-    told("A draft with a copy, a file and many scripts is kept", at, account.keep_draft(&full).await.err());
+    told("A draft with a copy, a file and many scripts is kept", at, unkept(account.keep_draft(&full).await));
 
     if ask(&format!("Send one test email from {me} to itself?\n\nSubject: {SUBJECT}\nCopy to: {plus}\nFile: a short text file\n\nNothing is sent to anyone else.")) {
         let at = Instant::now();
@@ -122,6 +122,15 @@ async fn go() -> Result<bool, String> {
         }
     }
     Ok(good)
+}
+
+/// Why a draft is not certainly in Gmail.
+fn unkept(r: Result<bool, Problem>) -> Option<Problem> {
+    match r {
+        Ok(true) => None,
+        Ok(false) => Some(Problem::Unexpected),
+        Err(p) => Some(p),
+    }
 }
 
 #[cfg(test)]

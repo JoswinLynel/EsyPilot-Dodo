@@ -4,6 +4,7 @@
 use crate::automation::apps::App;
 use crate::automation::tools::{classify, Kind, Risk, Seen, Target};
 use crate::automation::{excel, files, input};
+use crate::gmail::people::{valid, words};
 use std::path::Path;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -89,6 +90,44 @@ pub fn named(said: &str, app: &str) -> bool {
         app.remove(0);
     }
     !app.is_empty() && !said.iter().any(|w| NO.contains(&w.as_str())) && said.windows(app.len()).any(|w| w == app)
+}
+
+pub const NO_ADDRESS: &str = "This address is not in the person's own words, so no email goes there. Give the person's name instead, or use ask_person.";
+
+/// Whether every word of this name is the person's own.
+/// shortcut: everyday words that are also names ("will") count, until requests are really parsed; the card shows who it is.
+pub fn said(heard: &[String], name: &str) -> bool {
+    let heard: Vec<String> = heard.iter().flat_map(|t| words(t)).collect();
+    let name = words(name);
+    !name.is_empty() && name.iter().all(|w| heard.contains(w))
+}
+
+/// What looks like an email address in a text, whole, whether it is a good one or not.
+pub fn addresses(text: &str) -> Vec<String> {
+    let parts = text.split(|c: char| c.is_whitespace() || ",;:<>()[]\"“”„«»".contains(c));
+    parts.map(|p| p.trim_matches(['.', '!', '?', '\'', '’', '‘'])).filter(|p| p.contains('@')).map(String::from).collect()
+}
+
+/// This address as the person wrote or said it, letter for letter. None if they did not.
+pub fn own_address(heard: &[String], address: &str) -> Option<String> {
+    heard.iter().flat_map(|t| addresses(t)).find(|a| a.eq_ignore_ascii_case(address) && valid(a))
+}
+
+/// "Send it", said or typed at the card: that is no click (D-071).
+pub fn means_send(text: &str) -> bool {
+    const PLAIN: &[&str] = &["send", "it", "this", "that", "the", "email", "mail", "message", "now", "off", "please", "yes", "yeah", "yep", "ok", "okay", "just", "go", "ahead", "do", "sure", "and", "fine", "good", "looks", "s"];
+    words(text).iter().all(|w| PLAIN.contains(&w.as_str()))
+}
+
+/// Files that never go out as an attachment: programs and scripts, and folders.
+pub fn attach(path: &Path) -> Rule {
+    if !path.exists() {
+        return Refuse("The file cannot be read any more. Look for it again and write the email again.");
+    }
+    if path.is_dir() {
+        return Refuse("A folder cannot be attached. Find the file in it.");
+    }
+    if files::runs_code(path) { Refuse("EsyPilot never attaches programs or scripts.") } else { Go }
 }
 
 /// `named`: the person named this app. Opening any other one asks (owner, D-060).

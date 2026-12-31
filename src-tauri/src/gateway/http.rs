@@ -125,9 +125,12 @@ pub fn secret_header(value: &str) -> Result<HeaderValue, Error> {
     Ok(v)
 }
 
+/// The detail of an error where nothing has left this PC yet.
+pub const UNREACHED: &str = "could not connect";
+
 fn lost(e: reqwest::Error) -> Error {
     if e.is_connect() {
-        Error::new(Kind::Network, "could not connect")
+        Error::new(Kind::Network, UNREACHED)
     } else if e.is_timeout() {
         Error::new(Kind::Silent, "no answer in time")
     } else {

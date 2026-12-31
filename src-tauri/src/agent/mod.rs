@@ -2,6 +2,9 @@
 //! what to do, lets `Hands` do it, saves every change of state before the next action, keeps the limits (D-043), and
 //! obeys Stop, Pause and the person's answers. It knows neither the provider (`mind`) nor the automation (`tools`).
 //! The panel starts tasks (`panel::task_start`), and so do the test modes.
+// Written and tested, but not offered until the panel can show an email (Milestone 5 plan, step 5).
+#[allow(dead_code)]
+mod email;
 mod live;
 pub mod mind;
 pub mod quick;
@@ -11,6 +14,8 @@ pub mod standin;
 pub mod tools;
 pub mod trial;
 pub use live::{behind as behind_test, on_the_way as on_the_way_test, run as tools_test};
+#[cfg(test)]
+mod email_tests;
 #[cfg(test)]
 mod tests;
 
@@ -100,6 +105,39 @@ pub struct Card {
     pub stamp: u64,
     /// A pause that only the person can end, unlike one they asked for.
     pub needs_you: bool,
+    /// Said above the rest, such as why the same card is back.
+    pub note: String,
+    /// The email this card is about, as it goes out.
+    pub mail: Option<Letter>,
+    /// Other answers, each with a line below it: people to choose from, or more buttons.
+    pub picks: Vec<(String, String)>,
+}
+
+/// An email for the card. People as name and address; an address that was typed has no name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Letter {
+    pub from: String,
+    pub to: Vec<(String, String)>,
+    pub cc: Vec<(String, String)>,
+    pub subject: String,
+    pub text: String,
+    /// Name and size in bytes.
+    pub files: Vec<(String, u64)>,
+}
+
+impl Letter {
+    fn text(&self) -> Vec<String> {
+        let all = |p: &[(String, String)]| p.iter().map(|(n, a)| if n.is_empty() { a.clone() } else { format!("{n}, {a}") }).collect::<Vec<_>>().join("; ");
+        let mut t = vec![format!("From: {}", self.from), format!("To: {}", all(&self.to))];
+        if !self.cc.is_empty() {
+            t.push(format!("Copy: {}", all(&self.cc)));
+        }
+        t.push(format!("Subject: {}", self.subject));
+        t.extend(self.files.iter().map(|(n, size)| format!("File: {n}, {size} bytes")));
+        t.push(self.text.clone());
+        t
+    }
 }
 
 impl Card {
@@ -118,7 +156,9 @@ impl Card {
     /// All of it as plain text, for a screen reader's announcement and the tests.
     pub fn text(&self) -> String {
         let holds = self.holds.iter().map(|(n, t)| format!("{n}: {t}"));
-        [self.title.clone(), self.path.clone()].into_iter().chain(holds).chain([self.why.clone()]).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+        let picks = self.picks.iter().map(|(a, b)| if b.is_empty() { a.clone() } else { format!("{a}, {b}") });
+        [self.title.clone(), self.note.clone(), self.path.clone()].into_iter().chain(self.mail.iter().flat_map(Letter::text)).chain(holds).chain([self.why.clone()]).chain(picks)
+            .filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -126,7 +166,20 @@ impl Card {
 pub enum Check {
     Go(String),
     Ask(Card),
+    /// A question only the person can answer, with `picks` or in words. It approves nothing.
+    Choose(Card),
     Refuse(String),
+}
+
+/// What an answer to a card means for the step it was about.
+pub enum Meant {
+    /// The step may be done, as the card said.
+    Yes,
+    No,
+    /// Something is settled now: look at the step again.
+    Again,
+    /// The step is not done, and the model is told this.
+    Words(String),
 }
 
 /// `short` is saved for 30 days, so it is EsyPilot's own words and never a window's text (D-049). `content` goes to the
@@ -141,6 +194,11 @@ pub enum Outcome {
     Touched { short: String },
     /// Windows did not let this app's window come forward, so nothing was done (D-042).
     Behind { app: String },
+    /// A part of it is over, and the call has to be looked at again. A yes given before does not count any more.
+    /// `state`: as saved for this part.
+    Again { state: &'static str, short: String },
+    /// The task cannot go on, or must not. `told`: why, in EsyPilot's own words. `unsure`: nobody knows whether it was done.
+    Ends { short: String, told: String, unsure: bool },
 }
 
 /// The last step that shows whether the task was done.
@@ -172,6 +230,14 @@ pub trait Hands: Send {
     /// Does one action; `yes` is the card the person approved for it. Calls `checking` once the action is handed over and
     /// only the reading back is left.
     fn act(&mut self, call: &ToolCall, yes: Option<&Card>, checking: &mut dyn FnMut()) -> Outcome;
+    /// The person's answer to the card `check` gave for this call, permissions excepted.
+    fn meant(&mut self, _call: &ToolCall, said: &Said) -> Meant {
+        if matches!(said, Said::No) { Meant::No } else { Meant::Yes }
+    }
+    /// What would be left undone if the task ended now, such as an email that was written and not sent.
+    fn open(&self) -> Option<&'static str> {
+        None
+    }
     /// The app the last checked call is about, by the name people know.
     fn place(&self) -> String {
         String::new()
@@ -195,6 +261,8 @@ pub enum Said {
     /// Yes to a permission, also for later tasks.
     Always,
     No,
+    /// One of the card's `picks`.
+    Pick(usize),
 }
 
 /// A line of the panel's step trail. `state` as saved in `task_step`, or "said no".
@@ -302,7 +370,13 @@ impl Control {
     pub fn answer(&self, card: u64, said: Said) -> bool {
         let v = self.view.lock().unwrap();
         let fits = matches!((v.state, &said), (State::Question, Said::Words(_)) | (State::Approval, Said::Yes | Said::No) | (State::Paused, Said::Yes))
-            || (v.permission && matches!((v.state, &said), (State::Approval, Said::Always)));
+            || (v.permission && matches!((v.state, &said), (State::Approval, Said::Always)))
+            // An email can be answered with a wish to change it. Words never send it.
+            || v.ask.as_ref().is_some_and(|a| match (v.state, &said) {
+                (State::Question | State::Approval, Said::Pick(n)) => *n < a.picks.len(),
+                (State::Approval, Said::Words(_)) => a.mail.is_some(),
+                _ => false,
+            });
         if !fits || v.card != card {
             return false;
         }
@@ -349,6 +423,11 @@ pub fn dismiss() {
 /// The person has stopped the running task, and it has not ended yet.
 pub fn stopping() -> bool {
     CURRENT.lock().unwrap().as_ref().is_some_and(|c| c.stopped())
+}
+
+/// Turns true when the running task is stopped.
+fn stop_signal() -> watch::Receiver<bool> {
+    CURRENT.lock().unwrap().as_ref().map_or_else(|| watch::channel(false).1, |c| c.stop.subscribe())
 }
 
 /// Stops the running task. False if there is none.
@@ -467,7 +546,7 @@ impl Task {
         }
         let answer = answer.map_err(|e| End { problem: Some(e.kind), ..End::failed(&e.to_string()) })?;
         if answer.calls.is_empty() {
-            return Err(self.finish(answer.text, None, true));
+            return Err(self.finish(hands.open(), answer.text, None, true));
         }
         // One call at a time, in order. After one that did not work the rest are not done: they were chosen before that.
         let mut broken = false;
@@ -507,7 +586,7 @@ impl Task {
                 },
                 None => Err("\"question\" is missing.".into()),
             },
-            "finish" => return Err(self.finish(words("summary").unwrap_or_default(), words("seen"), args["done"].as_bool().unwrap_or(true))),
+            "finish" => return Err(self.finish(hands.open(), words("summary").unwrap_or_default(), words("seen"), args["done"].as_bool().unwrap_or(true))),
             _ => return self.step(hands, call),
         })
     }
@@ -525,11 +604,27 @@ impl Task {
             let (what, yes) = match check {
                 Check::Go(what) => (what, None),
                 Check::Ask(card) if approved.as_ref() == Some(&card) => (card.kept.clone(), Some(card)),
+                Check::Choose(card) => {
+                    self.c.view.lock().unwrap().permission = false;
+                    let said = self.wait(State::Question, &card.text(), "", Some(card.clone()))?;
+                    self.save(|db, id, now| db.execute("INSERT INTO task_approval (task, what, yes, at_ms) VALUES (?1, ?2, 1, ?3)", params![id, card.kept, now]))?;
+                    hands.meant(call, &said);
+                    continue;
+                }
                 Check::Ask(card) => {
                     self.c.view.lock().unwrap().permission = card.permission;
                     let said = self.wait(State::Approval, &card.text(), "", Some(card.clone()))?;
-                    let yes = !matches!(said, Said::No);
+                    let meant = match said {
+                        Said::Yes | Said::Always if card.permission => Meant::Yes,
+                        _ => hands.meant(call, &said),
+                    };
+                    let yes = matches!(meant, Meant::Yes);
                     self.save(|db, id, now| db.execute("INSERT INTO task_approval (task, what, yes, at_ms) VALUES (?1, ?2, ?3, ?4)", params![id, card.kept, yes, now]))?;
+                    match meant {
+                        Meant::Again => continue,
+                        Meant::Words(w) => return Ok(Err(w)),
+                        Meant::Yes | Meant::No => {}
+                    }
                     if !yes {
                         self.c.view.lock().unwrap().steps.push(Line { what: card.kept.clone(), state: "said no".into(), failed: 0 });
                         self.last = Some(Last::not(format!("Not done, because you said no: {}", card.kept)));
@@ -569,6 +664,8 @@ impl Task {
                 Outcome::Failed { short, .. } => ("failed", short.clone()),
                 Outcome::Touched { short } => ("stopped", short.clone()),
                 Outcome::Behind { app } => ("not started", format!("{app} was behind another window.")),
+                Outcome::Again { state, short } => (*state, short.clone()),
+                Outcome::Ends { short, unsure, .. } => (if *unsure { "unknown" } else { "failed" }, short.clone()),
             };
             self.step_ended(n, state, &short)?;
             saved?;
@@ -600,6 +697,8 @@ impl Task {
                     let card = Card::pause(format!("{app} is behind another window"), "EsyPilot types only into the window in front.", format!("Bring {app} forward"));
                     self.pause(Card { needs_you: true, ..card })?;
                 }
+                Outcome::Again { .. } => approved = None,
+                Outcome::Ends { told, unsure, .. } => return Err(End { unsure, ..End::failed(&told) }),
             }
         }
     }
@@ -618,8 +717,10 @@ impl Task {
     /// "Done" only if the last step was confirmed in the app, or if nothing had to be done. A text the model names now
     /// confirms it only if it really was new after that step, and the person is shown which text it was (D-056).
     /// `done`: false if the model says that what was asked is not done. It is believed in that direction only.
-    fn finish(&self, text: String, seen: Option<String>, done: bool) -> End {
-        match &self.last {
+    /// `open`: what the tools know to be undone, whatever was confirmed after it.
+    fn finish(&self, open: Option<&str>, text: String, seen: Option<String>, done: bool) -> End {
+        let open = open.map(|o| Last::not(o.into()));
+        match open.as_ref().or(self.last.as_ref()) {
             Some(l) if !l.done => {
                 if let Some(s) = seen.and_then(|s| l.news.iter().find(|n| n.trim() == s)) {
                     let shown = format!("{text}\nThe app then showed: {s}");
@@ -775,10 +876,10 @@ pub fn recover(db: &Connection) -> rusqlite::Result<usize> {
     let n = tx.execute(
         &format!(
             "UPDATE task SET state = 'interrupted', changed_ms = ?1, detail = COALESCE(
-               (SELECT 'EsyPilot closed during this step, so its result is unknown: ' || what FROM task_step WHERE task = task.id AND task_step.state = 'acting'),
+               (SELECT CASE what WHEN ?2 THEN ?3 ELSE 'EsyPilot closed during this step, so its result is unknown: ' || what END FROM task_step WHERE task = task.id AND task_step.state = 'acting'),
                'EsyPilot closed before this task ended.') WHERE {UNFINISHED}"
         ),
-        params![now],
+        params![now, tools::SEND, email::CLOSED],
     )?;
     tx.execute("UPDATE task_step SET state = 'unknown' WHERE state = 'acting'", [])?;
     tx.commit()?;

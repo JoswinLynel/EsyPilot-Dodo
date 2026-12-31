@@ -29,6 +29,8 @@ pub enum Fault {
     Lost,
     /// Does it, but never answers.
     Mute,
+    /// Takes it, does nothing and never answers.
+    Stuck,
     /// Closes the connection at once and does it this many milliseconds later.
     Later(u64),
     /// Does it and answers without a result.
@@ -151,6 +153,10 @@ fn serve(mut c: TcpStream, world: &Mutex<World>) {
             }
             Some(Fault::Mute) => {
                 act();
+                std::thread::sleep(Duration::from_secs(3));
+                return;
+            }
+            Some(Fault::Stuck) => {
                 std::thread::sleep(Duration::from_secs(3));
                 return;
             }

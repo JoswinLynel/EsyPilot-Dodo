@@ -14,7 +14,7 @@ use tauri::async_runtime::block_on;
 use tokio::sync::watch;
 
 /// The stand-in, with its credentials removed at the end.
-struct Trial(Standin);
+pub struct Trial(Standin);
 
 impl Drop for Trial {
     fn drop(&mut self) {
@@ -32,7 +32,7 @@ impl std::ops::Deref for Trial {
     }
 }
 
-fn trial() -> Trial {
+pub fn trial() -> Trial {
     Trial(Standin::new())
 }
 
@@ -62,7 +62,7 @@ fn signed(t: &Standin, then: impl FnOnce(Standin, String) + Send + 'static) -> R
     block_on(sign_in(&t.google, client(), open, stop))
 }
 
-fn connected(t: &Standin) -> Account {
+pub fn connected(t: &Standin) -> Account {
     signed(t, |s, page| {
         browse(&s.allow(&page));
     })
@@ -295,15 +295,17 @@ fn a_draft_is_kept_only_when_asked_for_and_as_written() {
     let t = trial();
     let a = connected(&t);
     let e = hard();
-    block_on(a.keep_draft(&e)).unwrap();
+    assert_eq!(block_on(a.keep_draft(&e)), Ok(true));
     {
         let w = t.world.lock().unwrap();
         assert!(w.sent.is_empty() && w.drafts.len() == 1 && same(&w.drafts[0], &e));
     }
     t.fault("create_draft", Fault::Vague);
-    assert_eq!(block_on(a.keep_draft(&e)), Err(Problem::Unexpected));
+    assert_eq!(block_on(a.keep_draft(&e)), Ok(false));
     t.fault("create_draft", Fault::Dropped);
-    assert_eq!(block_on(a.keep_draft(&e)), Err(Problem::Offline));
+    assert_eq!(block_on(a.keep_draft(&e)), Ok(false));
+    t.fault("create_draft", Fault::Status(429, "RATE_LIMIT_EXCEEDED"));
+    assert_eq!(block_on(a.keep_draft(&e)), Err(Problem::Limit));
 }
 
 #[test]

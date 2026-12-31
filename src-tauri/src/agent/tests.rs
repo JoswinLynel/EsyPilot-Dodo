@@ -4,9 +4,9 @@ use serde_json::json;
 use std::path::PathBuf;
 
 /// One task runs at a time, so these tests take turns.
-static TURN: Mutex<()> = Mutex::new(());
+pub(super) static TURN: Mutex<()> = Mutex::new(());
 
-fn db() -> Arc<Mutex<Connection>> {
+pub(super) fn db() -> Arc<Mutex<Connection>> {
     crate::logs::init(std::env::temp_dir().join("esypilot-test-logs"));
     let c = Connection::open_in_memory().unwrap();
     crate::storage::migrate(&c).unwrap();
@@ -19,7 +19,7 @@ fn file(name: &str) -> PathBuf {
     f
 }
 
-fn text(db: &Mutex<Connection>, sql: &str) -> String {
+pub(super) fn text(db: &Mutex<Connection>, sql: &str) -> String {
     let db = db.lock().unwrap();
     let mut s = db.prepare(sql).unwrap();
     let n = s.column_count();

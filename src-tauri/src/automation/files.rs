@@ -40,6 +40,11 @@ fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
+/// Opening it would run a program, by its ending.
+pub fn runs_code(path: &Path) -> bool {
+    RUNS_CODE.contains(&extension(path).as_str())
+}
+
 /// A folder, or a file of a kind in `KINDS`.
 pub fn known_kind(path: &Path) -> bool {
     let ext = extension(path);
@@ -163,7 +168,7 @@ pub fn may_open(permits: &Permits, path: &Path) -> Result<(), ToolError> {
         });
     }
     let ext = extension(path);
-    if path.is_file() && RUNS_CODE.contains(&ext.as_str()) {
+    if path.is_file() && runs_code(path) {
         return Err(ToolError::Denied(format!("EsyPilot does not open .{ext} files, because opening them runs a program")));
     }
     Ok(())
